@@ -132,6 +132,76 @@
     }
   }
 
+  function propagateSubchains(graph, nodeMap, outEdgeMap, skipIds) {
+    const inCount = new Map();
+    for (const e of graph.edges) {
+      if (nodeMap.has(e.from) && nodeMap.has(e.to) && !skipIds.has(e.from) && !skipIds.has(e.to)) {
+        inCount.set(e.to, (inCount.get(e.to) || 0) + 1);
+      }
+    }
+
+    const visited = new Set(skipIds);
+
+    function walkFrom(startNode) {
+      let cur = startNode;
+      let curDim = null;
+
+      while (cur && !visited.has(cur.id)) {
+        visited.add(cur.id);
+        if (cur.type === 'input') {
+          cur.dim = Math.max(1, Math.round(cur.dim || 1));
+          curDim = cur.dim;
+        } else if (cur.type === 'dense') {
+          const dIn = curDim !== null ? curDim : Math.max(1, Math.round(cur.inDim || 2));
+          const dOut = Math.max(1, Math.round(cur.outDim || 2));
+          if (
+            cur.inDim !== dIn ||
+            cur.outDim !== dOut ||
+            !Array.isArray(cur.weights) ||
+            cur.weights.length !== dIn ||
+            (cur.weights[0] && cur.weights[0].length !== dOut)
+          ) {
+            resizeDenseParams(cur, dIn, dOut);
+          }
+          curDim = cur.outDim;
+        } else if (cur.type === 'activation') {
+          if (curDim !== null) {
+            cur.dim = curDim;
+          } else {
+            cur.dim = Math.max(1, Math.round(cur.dim || 1));
+            curDim = cur.dim;
+          }
+        } else if (cur.type === 'loss') {
+          if (curDim !== null) {
+            cur.dim = curDim;
+          } else {
+            cur.dim = Math.max(1, Math.round(cur.dim || 1));
+          }
+          break;
+        }
+
+        const edge = outEdgeMap.get(cur.id);
+        if (!edge) break;
+        const next = nodeMap.get(edge.to);
+        if (!next || next.type === 'input') break;
+        cur = next;
+      }
+    }
+
+    // First walk from every disconnected root (no incoming edge from another unskipped node)
+    for (const node of graph.nodes) {
+      if (!visited.has(node.id) && !inCount.get(node.id)) {
+        walkFrom(node);
+      }
+    }
+    // Fallback for any disconnected cycle components
+    for (const node of graph.nodes) {
+      if (!visited.has(node.id)) {
+        walkFrom(node);
+      }
+    }
+  }
+
   function analyzeGraph(graph) {
     const nodeMap = new Map();
     for (const n of graph.nodes) {
@@ -147,6 +217,7 @@
 
     const inputNodes = graph.nodes.filter((n) => n.type === 'input');
     if (inputNodes.length === 0) {
+      propagateSubchains(graph, nodeMap, outEdgeMap, new Set());
       return {
         validForward: false,
         validTrain: false,
@@ -208,7 +279,7 @@
       };
     }
 
-    let curDim = Math.max(1, Math.min(6, Math.round(inputNode.dim || 1)));
+    let curDim = Math.max(1, Math.round(inputNode.dim || 1));
     inputNode.dim = curDim;
 
     let outputNode = inputNode;
@@ -218,7 +289,7 @@
     for (let idx = 1; idx < chain.length; idx++) {
       const node = chain[idx];
       if (node.type === 'dense') {
-        const targetOut = Math.max(1, Math.min(8, Math.round(node.outDim || 1)));
+        const targetOut = Math.max(1, Math.round(node.outDim || 1));
         if (
           node.inDim !== curDim ||
           node.outDim !== targetOut ||
@@ -256,19 +327,7 @@
       }
     }
 
-    for (const node of graph.nodes) {
-      if (node.type === 'dense' && !activeNodeIds.has(node.id)) {
-        const dIn = Math.max(1, Math.min(8, Math.round(node.inDim || 2)));
-        const dOut = Math.max(1, Math.min(8, Math.round(node.outDim || 2)));
-        if (
-          !Array.isArray(node.weights) ||
-          node.weights.length !== dIn ||
-          (node.weights[0] && node.weights[0].length !== dOut)
-        ) {
-          resizeDenseParams(node, dIn, dOut);
-        }
-      }
-    }
+    propagateSubchains(graph, nodeMap, outEdgeMap, activeNodeIds);
 
     const inputDim = inputNode.dim;
     const outputDim = curDim;

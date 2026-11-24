@@ -11,10 +11,10 @@
   const VALID_ACTIVATIONS = new Set(['linear', 'sigmoid', 'softmax']);
   const VALID_LOSSES = new Set(['half_sse', 'cross_entropy']);
 
-  function clampInt(v, lo, hi, fallback) {
+  function posInt(v, fallback) {
     const n = parseInt(v, 10);
-    if (!Number.isFinite(n)) return fallback;
-    return n < lo ? lo : n > hi ? hi : n;
+    if (!Number.isFinite(n) || n < 1) return fallback;
+    return n;
   }
 
   function finiteNum(v, fallback) {
@@ -31,10 +31,10 @@
     };
 
     if (node.type === 'input') {
-      base.dim = clampInt(node.dim, 1, 6, 1);
+      base.dim = posInt(node.dim, 1);
     } else if (node.type === 'dense') {
-      const inDim = clampInt(node.inDim, 1, 6, 1);
-      const outDim = clampInt(node.outDim, 1, 8, 1);
+      const inDim = posInt(node.inDim, 1);
+      const outDim = posInt(node.outDim, 1);
       base.inDim = inDim;
       base.outDim = outDim;
       base.weights = Array.from({ length: inDim }, (_, i) =>
@@ -47,10 +47,10 @@
       );
     } else if (node.type === 'activation') {
       base.activation = VALID_ACTIVATIONS.has(node.activation) ? node.activation : 'sigmoid';
-      base.dim = clampInt(node.dim, 1, 8, 1);
+      base.dim = posInt(node.dim, 1);
     } else if (node.type === 'loss') {
       base.lossType = VALID_LOSSES.has(node.lossType) ? node.lossType : 'half_sse';
-      base.dim = clampInt(node.dim, 1, 8, 1);
+      base.dim = posInt(node.dim, 1);
     }
 
     return base;
@@ -142,19 +142,58 @@
     return project;
   }
 
+  function tryParseJsonLenient(text) {
+    let cleaned = String(text || '').replace(/^\uFEFF/, '').trim();
+    if (!cleaned) {
+      return { ok: false, error: '文件内容为空。' };
+    }
+    if (/^\{\\rtf/i.test(cleaned)) {
+      return { ok: false, error: '检测到 RTF 富文本格式，请改用纯文本（UTF-8）保存为 .json。' };
+    }
+
+    const fenceMatch = cleaned.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/i);
+    if (fenceMatch) {
+      cleaned = fenceMatch[1].trim();
+    }
+
+    const candidates = [cleaned];
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      const sliced = cleaned.slice(firstBrace, lastBrace + 1);
+      if (sliced !== cleaned) candidates.push(sliced);
+    }
+
+    let lastErr = null;
+    for (const cand of candidates) {
+      try {
+        return { ok: true, data: JSON.parse(cand) };
+      } catch (err) {
+        lastErr = err;
+      }
+      // Fallback: normalize smart/curly quotes & trailing commas
+      const normalized = cand
+        .replace(/[\u201C\u201D]/g, '"')
+        .replace(/,\s*([}\]])/g, '$1');
+      if (normalized !== cand) {
+        try {
+          return { ok: true, data: JSON.parse(normalized) };
+        } catch (err2) {
+          lastErr = err2;
+        }
+      }
+    }
+
+    const detail = lastErr && lastErr.message ? `（${lastErr.message}）` : '';
+    return { ok: false, error: `文件不是有效的 JSON 格式${detail}。` };
+  }
+
   function parseProject(raw) {
     let data = raw;
     if (typeof raw === 'string') {
-      let cleaned = raw.replace(/^\uFEFF/, '').trim();
-      const fenceMatch = cleaned.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
-      if (fenceMatch) {
-        cleaned = fenceMatch[1].trim();
-      }
-      try {
-        data = JSON.parse(cleaned);
-      } catch (_) {
-        return { ok: false, error: '文件不是有效的 JSON 格式。' };
-      }
+      const res = tryParseJsonLenient(raw);
+      if (!res.ok) return res;
+      data = res.data;
     }
 
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -200,12 +239,12 @@
           type: 'input',
           x,
           y,
-          dim: clampInt(n.dim, 1, 6, 1),
+          dim: posInt(n.dim, 1),
           runtime: null
         });
       } else if (n.type === 'dense') {
-        const inDim = clampInt(n.inDim, 1, 6, 1);
-        const outDim = clampInt(n.outDim, 1, 8, 1);
+        const inDim = posInt(n.inDim, 1);
+        const outDim = posInt(n.outDim, 1);
         const weights = Array.from({ length: inDim }, (_, i) =>
           Array.from({ length: outDim }, (_, k) => {
             const val = n.weights && Array.isArray(n.weights[i]) ? Number(n.weights[i][k]) : 0;
@@ -239,7 +278,7 @@
           x,
           y,
           activation: VALID_ACTIVATIONS.has(n.activation) ? n.activation : 'sigmoid',
-          dim: clampInt(n.dim, 1, 8, 1),
+          dim: posInt(n.dim, 1),
           runtime: null
         });
       } else if (n.type === 'loss') {
@@ -249,7 +288,7 @@
           x,
           y,
           lossType: VALID_LOSSES.has(n.lossType) ? n.lossType : 'half_sse',
-          dim: clampInt(n.dim, 1, 8, 1),
+          dim: posInt(n.dim, 1),
           runtime: null
         });
       }
@@ -456,7 +495,7 @@
       '}',
       '',
       '【结构与数学约束】',
-      '- 节点类型仅限：input（dim: 1..6）、dense（inDim: 1..6, outDim: 1..8）、activation（activation: "linear" | "sigmoid" | "softmax"）、loss（lossType: "half_sse" | "cross_entropy"）。',
+      '- 节点类型仅限：input（dim ≥ 1，无上限）、dense（inDim ≥ 1, outDim ≥ 1，无上限）、activation（activation: "linear" | "sigmoid" | "softmax"）、loss（lossType: "half_sse" | "cross_entropy"）。',
       '- dense.weights 的矩阵形状严格为 inDim × outDim（外层长度 = inDim，内层每行长度 = outDim，weights[i][k] 表示第 i+1 个输入到第 k+1 个神经元的权重，计算 u = Wᵀx + b）；biases 长度严格等于 outDim。',
       '- edges 构成从 input 到 loss 的单链拓扑（每个节点最多 1 条入边和 1 条出边），相邻节点维度严格衔接；节点 x 坐标从左到右每次递增约 280~340 以便展示。',
       '- data.samples 中每条样本的 x 长度等于 input.dim，期望输出 d 长度等于最终输出维度。',

@@ -102,7 +102,6 @@
     const promptPreviewDetails = document.getElementById('promptPreviewDetails');
     const promptPreviewCode = document.getElementById('promptPreviewCode');
     const btnClearPromptInput = document.getElementById('btnClearPromptInput');
-    const btnDownloadPromptJson = document.getElementById('btnDownloadPromptJson');
     const btnCopyPrompt = document.getElementById('btnCopyPrompt');
     const btnForward = document.getElementById('btnForward');
     const btnBackward = document.getElementById('btnBackward');
@@ -338,11 +337,11 @@
           const node = state.graph.nodes.find((n) => n.id === nodeId);
           if (!node) return;
           if (node.type === 'input') {
-            const nextDim = clamp((node.dim || 1) + delta, 1, 6);
+            const nextDim = Math.max(1, (node.dim || 1) + delta);
             if (nextDim === node.dim) return;
             node.dim = nextDim;
           } else if (node.type === 'dense') {
-            const nextOut = clamp((node.outDim || 1) + delta, 1, 8);
+            const nextOut = Math.max(1, (node.outDim || 1) + delta);
             if (nextOut === node.outDim) return;
             NNLab.Engine.resizeDenseParams(node, node.inDim || 1, nextOut);
           }
@@ -1583,11 +1582,20 @@
       showToast(`已下载工程：${filename}`);
     }
 
-    function handleProjectFileImport(file) {
+    async function handleProjectFileImport(file) {
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const text = typeof reader.result === 'string' ? reader.result : '';
+      try {
+        let text = '';
+        if (typeof file.text === 'function') {
+          text = await file.text();
+        } else {
+          text = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+            reader.onerror = () => reject(new Error('FileReader error'));
+            reader.readAsText(file, 'utf-8');
+          });
+        }
         const parsed = NNLab.Project.parseProject(text);
         if (!parsed.ok) {
           showToast(`加载失败：${parsed.error}`, true);
@@ -1596,11 +1604,13 @@
         const fallbackName = file.name.replace(/\.dldl\.json$/i, '').replace(/\.json$/i, '');
         applyProject(parsed.project, { fallbackName });
         showToast(`已加载工程：${file.name}`);
-      };
-      reader.onerror = () => {
-        showToast('读取工程文件失败，请重试。', true);
-      };
-      reader.readAsText(file, 'utf-8');
+      } catch (err) {
+        console.error('[DeepLearningTheDeepLearning] Project import error:', err);
+        const detail = err && err.message ? `（${err.message}）` : '';
+        showToast(`读取或渲染工程失败${detail}`, true);
+      } finally {
+        projectFileInput.value = '';
+      }
     }
 
     // ==================== AI PROMPT MODAL ====================
@@ -1677,7 +1687,6 @@
     projectFileInput.addEventListener('change', () => {
       const file = projectFileInput.files && projectFileInput.files[0];
       handleProjectFileImport(file);
-      projectFileInput.value = '';
     });
 
     btnClosePromptModal.addEventListener('click', closePromptModal);
@@ -1692,7 +1701,6 @@
       updatePromptPreview();
       aiPromptInput.focus();
     });
-    btnDownloadPromptJson.addEventListener('click', downloadProjectFile);
     btnCopyPrompt.addEventListener('click', async () => {
       const merged = buildMergedAiPrompt();
       const copied = await copyTextToClipboard(merged);

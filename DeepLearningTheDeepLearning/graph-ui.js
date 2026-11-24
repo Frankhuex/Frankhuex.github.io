@@ -241,6 +241,10 @@
       }
     }
 
+    viewport.addEventListener('selectstart', (e) => {
+      e.preventDefault();
+    });
+
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', finishPointerOps);
     window.addEventListener('pointercancel', finishPointerOps);
@@ -254,7 +258,7 @@
         const my = e.clientY - rect.top;
         const oldScale = view.scale;
         const factor = e.deltaY > 0 ? 0.91 : 1.09;
-        const newScale = clamp(oldScale * factor, 0.35, 1.85);
+        const newScale = clamp(oldScale * factor, 0.15, 1.85);
         view.x = mx - ((mx - view.x) / oldScale) * newScale;
         view.y = my - ((my - view.y) / oldScale) * newScale;
         view.scale = newScale;
@@ -1462,7 +1466,7 @@
       const contentH = Math.max(100, maxY - minY);
       const scaleX = (rect.width - pad * 2) / contentW;
       const scaleY = (rect.height - pad * 2 - 28) / contentH;
-      view.scale = clamp(Math.min(scaleX, scaleY, 1.05), 0.42, 1.1);
+      view.scale = clamp(Math.min(scaleX, scaleY, 1.05), 0.15, 1.1);
       view.x = Math.round((rect.width - contentW * view.scale) * 0.5 - minX * view.scale);
       view.y = Math.round((rect.height - 24 - contentH * view.scale) * 0.5 - minY * view.scale);
       applyTransform();
@@ -1473,7 +1477,7 @@
       const cx = rect.width * 0.5;
       const cy = rect.height * 0.5;
       const oldScale = view.scale;
-      const newScale = clamp(oldScale * factor, 0.35, 1.85);
+      const newScale = clamp(oldScale * factor, 0.15, 1.85);
       view.x = cx - ((cx - view.x) / oldScale) * newScale;
       view.y = cy - ((cy - view.y) / oldScale) * newScale;
       view.scale = newScale;
