@@ -122,6 +122,13 @@ const musicItems = [
 
 const onlineProjects = [
     {
+        title: "DeepLearningTheDeepLearning",
+        description: "交互式可视化神经网络教学模拟器",
+        href: "./DeepLearningTheDeepLearning/index.html",
+        tag: "Tool",
+        action: "进入",
+    },
+    {
         title: "五子棋",
         description: "五子棋在线人机/双人对战",
         href: "./FivePiece/index.html",
@@ -529,8 +536,8 @@ const archiveItems = [
 ];
 
 const featuredProjects = [
-    { ...onlineProjects[0], image: "./Images/fivepiece.svg?v=2", imageAlt: "五子棋棋盘", tag: "" },
-    { ...onlineProjects[1], image: "./Images/SpectrumStudio.png", imageAlt: "SpectrumStudio 音频频谱视频编辑界面", tag: "" },
+    { ...onlineProjects[0], image: "./Images/deeplearning-preview.svg", imageAlt: "DeepLearningTheDeepLearning 神经网络可视化界面", tag: "" },
+    { ...onlineProjects[1], image: "./Images/fivepiece.svg?v=2", imageAlt: "五子棋棋盘", tag: "" },
 ];
 
 const targetMap = {
