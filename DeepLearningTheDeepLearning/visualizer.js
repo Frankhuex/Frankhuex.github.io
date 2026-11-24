@@ -17,7 +17,6 @@
     return v.toFixed(d);
   }
 
-  // Smooth scientific colormap: low (deep blue) -> mid (teal/cyan) -> high (coral/amber)
   function colorRamp(t) {
     const u = clamp(t, 0, 1);
     const stops = [
@@ -49,15 +48,24 @@
   function createVisualizer(options) {
     const canvas = options.vizCanvas;
     const lossCanvas = options.lossCanvas;
-    const modeDescEl = options.modeDescEl;
-    const overlayHintEl = options.overlayHintEl;
+    const dimSwitchEl = options.dimSwitchEl;
     const viewSwitchEl = options.viewSwitchEl;
     const resetCamBtn = options.resetCamBtn;
-    const lossTrendEl = options.lossTrendEl;
+    const projectionPanelEl = options.projectionPanelEl;
+    const axisSelectorsEl = options.axisSelectorsEl;
+    const otherDimsFormEl = options.otherDimsFormEl;
+    const slicePickerWrapEl = options.slicePickerWrapEl;
+    const slicePickerCanvas = options.slicePickerCanvas;
     const onAdd1DPoint = options.onAdd1DPoint;
+    const onSettingsChange = options.onSettingsChange;
+
+    function notifySettingsChange() {
+      if (typeof onSettingsChange === 'function') onSettingsChange();
+    }
 
     const ctx = canvas.getContext('2d');
     const lossCtx = lossCanvas.getContext('2d');
+    const pickerCtx = slicePickerCanvas.getContext('2d');
 
     const camera = {
       yaw: -0.68,
@@ -65,18 +73,33 @@
       zoom: 1.0
     };
 
+    // Projection & Slice state (works for ANY inDim -> outDim)
+    const proj = {
+      preferredMode: 2, // 2 -> '2→1', 1 -> '1→1'
+      activeMode: 2,
+      axisA: 0,
+      axisB: 1,
+      outAxis: 0,
+      fixedValues: [],
+      lastInDim: 0,
+      lastOutDim: 0,
+      lastUiKey: ''
+    };
+
     let view2DMode = '3d'; // '3d' | '2d'
     let isDragging3D = false;
+    let isDraggingPicker = false;
     let lastPointer = { x: 0, y: 0 };
     let hover1D = null;
     let lastBounds1D = null;
+    let lastPickerGeom = null;
     let lastState = null;
 
     function resizeCanvas(el) {
       const rect = el.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(120, Math.round(rect.width));
-      const h = Math.max(60, Math.round(rect.height));
+      const w = Math.max(100, Math.round(rect.width));
+      const h = Math.max(44, Math.round(rect.height));
       if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
         el.width = Math.round(w * dpr);
         el.height = Math.round(h * dpr);
@@ -84,7 +107,16 @@
       return { w, h, dpr };
     }
 
-    // View toggle buttons for 2D input
+    // ==================== HEADER SWITCHERS ====================
+    dimSwitchEl.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        proj.preferredMode = parseInt(btn.dataset.vizDim, 10) === 1 ? 1 : 2;
+        if (lastState) render(lastState);
+        notifySettingsChange();
+      });
+    });
+
     viewSwitchEl.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         view2DMode = btn.dataset.vizView || '3d';
@@ -93,6 +125,7 @@
         });
         resetCamBtn.hidden = view2DMode !== '3d';
         if (lastState) render(lastState);
+        notifySettingsChange();
       });
     });
 
@@ -101,14 +134,15 @@
       camera.pitch = 0.48;
       camera.zoom = 1.0;
       if (lastState) render(lastState);
+      notifySettingsChange();
     });
 
-    // Pointer interaction on vizCanvas (3D orbit OR 1D hover/click-to-add)
+    // ==================== MAIN CANVAS POINTERS ====================
     canvas.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || !lastState || !lastState.analysis) return;
+      if (e.button !== 0 || !lastState || !lastState.analysis || !lastState.analysis.validForward) return;
       const { inputDim, outputDim } = lastState.analysis;
 
-      if (inputDim === 2 && outputDim === 1 && view2DMode === '3d') {
+      if (proj.activeMode === 2 && view2DMode === '3d') {
         e.preventDefault();
         isDragging3D = true;
         lastPointer = { x: e.clientX, y: e.clientY };
@@ -118,7 +152,13 @@
           // handled by window listeners
         }
         canvas.style.cursor = 'grabbing';
-      } else if (inputDim === 1 && outputDim === 1 && lastBounds1D && typeof onAdd1DPoint === 'function') {
+      } else if (
+        proj.activeMode === 1 &&
+        inputDim === 1 &&
+        outputDim === 1 &&
+        lastBounds1D &&
+        typeof onAdd1DPoint === 'function'
+      ) {
         const rect = canvas.getBoundingClientRect();
         const px = e.clientX - rect.left;
         const py = e.clientY - rect.top;
@@ -139,24 +179,28 @@
         camera.yaw -= dx * 0.011;
         camera.pitch = clamp(camera.pitch + dy * 0.009, 0.12, 1.38);
         if (lastState) render(lastState);
+      } else if (isDraggingPicker) {
+        applyPickerPointer(e.clientX, e.clientY);
       }
     });
 
     canvas.addEventListener('pointermove', (e) => {
-      if (isDragging3D) return;
-      if (lastState && lastState.analysis && lastState.analysis.inputDim === 1 && lastState.analysis.outputDim === 1 && lastBounds1D) {
+      if (isDragging3D || isDraggingPicker) return;
+      if (lastState && lastState.analysis && proj.activeMode === 1 && lastBounds1D) {
         const rect = canvas.getBoundingClientRect();
         hover1D = {
           px: e.clientX - rect.left,
           py: e.clientY - rect.top
         };
-        render(lastState);
+        renderMainPlot(lastState);
       }
     });
 
-    function end3DDrag(e) {
+    function endAllDrags(e) {
+      let changed = false;
       if (isDragging3D) {
         isDragging3D = false;
+        changed = true;
         try {
           if (e && canvas.hasPointerCapture(e.pointerId)) {
             canvas.releasePointerCapture(e.pointerId);
@@ -166,15 +210,20 @@
         }
         canvas.style.cursor = 'grab';
       }
+      if (isDraggingPicker) {
+        isDraggingPicker = false;
+        changed = true;
+      }
+      if (changed) notifySettingsChange();
     }
 
-    window.addEventListener('pointerup', end3DDrag);
-    window.addEventListener('pointercancel', end3DDrag);
+    window.addEventListener('pointerup', endAllDrags);
+    window.addEventListener('pointercancel', endAllDrags);
 
     canvas.addEventListener('pointerleave', () => {
-      if (hover1D) {
+      if (hover1D && lastState) {
         hover1D = null;
-        if (lastState) render(lastState);
+        renderMainPlot(lastState);
       }
     });
 
@@ -182,102 +231,561 @@
       'wheel',
       (e) => {
         if (!lastState || !lastState.analysis) return;
-        const { inputDim, outputDim } = lastState.analysis;
-        if (inputDim === 2 && outputDim === 1 && view2DMode === '3d') {
+        if (proj.activeMode === 2 && view2DMode === '3d') {
           e.preventDefault();
           const factor = e.deltaY > 0 ? 0.92 : 1.08;
           camera.zoom = clamp(camera.zoom * factor, 0.55, 1.9);
-          render(lastState);
+          renderMainPlot(lastState);
         }
       },
       { passive: false }
     );
 
-    function compute1DBounds(samples, curveYVals) {
-      let xMin = Infinity;
-      let xMax = -Infinity;
+    // ==================== SLICE PICKER CANVAS INTERACTION ====================
+    function applyPickerPointer(clientX, clientY) {
+      if (!lastPickerGeom || !lastState) return;
+      const rect = slicePickerCanvas.getBoundingClientRect();
+      const px = clientX - rect.left;
+      const py = clientY - rect.top;
+
+      if (lastPickerGeom.kind === 'line') {
+        const { dimIdx, padL, padR, w, minV, maxV } = lastPickerGeom;
+        const t = clamp((px - padL) / Math.max(1, w - padL - padR), 0, 1);
+        const val = Math.round(lerp(minV, maxV, t) * 100) / 100;
+        proj.fixedValues[dimIdx] = val;
+        syncOtherDimInputs();
+        renderSlicePicker(lastState);
+        renderMainPlot(lastState);
+      } else if (lastPickerGeom.kind === 'plane') {
+        const { dimX, dimY, padL, padR, padT, padB, w, h, xMin, xMax, yMin, yMax } = lastPickerGeom;
+        const tx = clamp((px - padL) / Math.max(1, w - padL - padR), 0, 1);
+        const ty = clamp((py - padT) / Math.max(1, h - padT - padB), 0, 1);
+        const vx = Math.round(lerp(xMin, xMax, tx) * 100) / 100;
+        const vy = Math.round(lerp(yMax, yMin, ty) * 100) / 100;
+        proj.fixedValues[dimX] = vx;
+        proj.fixedValues[dimY] = vy;
+        syncOtherDimInputs();
+        renderSlicePicker(lastState);
+        renderMainPlot(lastState);
+      }
+    }
+
+    slicePickerCanvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !lastPickerGeom) return;
+      e.preventDefault();
+      isDraggingPicker = true;
+      applyPickerPointer(e.clientX, e.clientY);
+    });
+
+    // ==================== PROJECTION STATE & CONTROLS ====================
+    function getOtherDimIndices(inDim) {
+      const activeSet = proj.activeMode === 2 ? new Set([proj.axisA, proj.axisB]) : new Set([proj.axisA]);
+      const others = [];
+      for (let i = 0; i < inDim; i++) {
+        if (!activeSet.has(i)) others.push(i);
+      }
+      return others;
+    }
+
+    function syncProjectionState(state) {
+      const { analysis, samples, inspectedSampleIdx } = state;
+      const inDim = analysis.inputDim;
+      const outDim = analysis.outputDim;
+
+      if (inDim === 1) {
+        proj.activeMode = 1;
+      } else {
+        proj.activeMode = proj.preferredMode === 1 ? 1 : 2;
+      }
+
+      if (proj.lastInDim !== inDim) {
+        const refSample = samples[inspectedSampleIdx] || samples[0];
+        const nextFixed = new Array(inDim).fill(0);
+        for (let i = 0; i < inDim; i++) {
+          if (i < proj.fixedValues.length && Number.isFinite(proj.fixedValues[i])) {
+            nextFixed[i] = proj.fixedValues[i];
+          } else if (refSample && Number.isFinite(Number(refSample.x[i]))) {
+            nextFixed[i] = Number(refSample.x[i]);
+          }
+        }
+        proj.fixedValues = nextFixed;
+        proj.axisA = 0;
+        proj.axisB = inDim >= 2 ? 1 : 0;
+        proj.lastInDim = inDim;
+      }
+
+      if (proj.lastOutDim !== outDim) {
+        proj.outAxis = clamp(proj.outAxis, 0, Math.max(0, outDim - 1));
+        proj.lastOutDim = outDim;
+      }
+
+      proj.axisA = clamp(proj.axisA, 0, inDim - 1);
+      if (proj.activeMode === 2) {
+        proj.axisB = clamp(proj.axisB, 0, inDim - 1);
+        if (proj.axisB === proj.axisA) {
+          proj.axisB = (proj.axisA + 1) % inDim;
+        }
+      }
+      proj.outAxis = clamp(proj.outAxis, 0, outDim - 1);
+
+      // Update header toggle buttons
+      dimSwitchEl.querySelectorAll('.seg-btn').forEach((btn) => {
+        const d = parseInt(btn.dataset.vizDim, 10);
+        btn.disabled = d === 2 && inDim < 2;
+        btn.classList.toggle('active', d === proj.activeMode);
+      });
+
+      const is2DPlot = proj.activeMode === 2;
+      viewSwitchEl.hidden = !is2DPlot;
+      resetCamBtn.hidden = !is2DPlot || view2DMode !== '3d';
+
+      const otherDims = getOtherDimIndices(inDim);
+      projectionPanelEl.hidden = otherDims.length === 0;
+
+      const uiKey = `${inDim}|${outDim}|${proj.activeMode}|${proj.axisA}|${proj.axisB}|${proj.outAxis}|${otherDims.join(',')}`;
+      if (uiKey !== proj.lastUiKey) {
+        proj.lastUiKey = uiKey;
+        rebuildProjectionControls(inDim, outDim, otherDims);
+      } else {
+        syncOtherDimInputs();
+      }
+
+      return otherDims;
+    }
+
+    function rebuildProjectionControls(inDim, outDim, otherDims) {
+      axisSelectorsEl.innerHTML = '';
+      otherDimsFormEl.innerHTML = '';
+
+      // Always render 2 selectors for 1->1 ([x] -> [y]) or 3 selectors for 2->1 ([x1] [x2] -> [y])
+      if (proj.activeMode === 1) {
+        axisSelectorsEl.appendChild(
+          makeAxisSelect(proj.axisA, inDim, 'x', (idx) => {
+            proj.axisA = idx;
+            if (lastState) render(lastState);
+            notifySettingsChange();
+          })
+        );
+      } else {
+        axisSelectorsEl.appendChild(
+          makeAxisSelect(proj.axisA, inDim, 'x', (idx) => {
+            if (idx === proj.axisB) proj.axisB = proj.axisA;
+            proj.axisA = idx;
+            if (lastState) render(lastState);
+            notifySettingsChange();
+          })
+        );
+        axisSelectorsEl.appendChild(
+          makeAxisSelect(proj.axisB, inDim, 'x', (idx) => {
+            if (idx === proj.axisA) proj.axisA = proj.axisB;
+            proj.axisB = idx;
+            if (lastState) render(lastState);
+            notifySettingsChange();
+          })
+        );
+      }
+
+      const arrow = document.createElement('span');
+      arrow.className = 'proj-arrow';
+      arrow.textContent = '→';
+      axisSelectorsEl.appendChild(arrow);
+
+      axisSelectorsEl.appendChild(
+        makeAxisSelect(proj.outAxis, outDim, 'y', (idx) => {
+          proj.outAxis = idx;
+          if (lastState) render(lastState);
+          notifySettingsChange();
+        })
+      );
+
+      // Numeric inputs for remaining dimensions ("其余维度值")
+      if (otherDims.length > 0) {
+        for (const dimIdx of otherDims) {
+          const field = document.createElement('label');
+          field.className = 'proj-param-field';
+          field.innerHTML = `<span>x${dimIdx + 1}=</span>`;
+          const inp = document.createElement('input');
+          inp.type = 'number';
+          inp.step = '0.05';
+          inp.dataset.sliceDim = String(dimIdx);
+          inp.value = fmtNum(proj.fixedValues[dimIdx] || 0, 2);
+          inp.addEventListener('input', () => {
+            const v = parseFloat(inp.value);
+            if (!Number.isFinite(v)) return;
+            proj.fixedValues[dimIdx] = v;
+            if (lastState) {
+              renderSlicePicker(lastState);
+              renderMainPlot(lastState);
+            }
+            notifySettingsChange();
+          });
+          field.appendChild(inp);
+          otherDimsFormEl.appendChild(field);
+        }
+      }
+
+      // Interactive picker canvas ("快捷取点") for 1 or 2 remaining dimensions
+      if (otherDims.length === 1) {
+        slicePickerWrapEl.hidden = false;
+        slicePickerCanvas.style.height = '50px';
+      } else if (otherDims.length === 2) {
+        slicePickerWrapEl.hidden = false;
+        slicePickerCanvas.style.height = '136px';
+      } else {
+        slicePickerWrapEl.hidden = true;
+        lastPickerGeom = null;
+      }
+    }
+
+    function makeAxisSelect(selectedIdx, count, prefix, onChange) {
+      const wrap = document.createElement('span');
+      wrap.className = 'proj-select-item';
+      const sel = document.createElement('select');
+      for (let i = 0; i < count; i++) {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = count === 1 ? prefix : `${prefix}${i + 1}`;
+        if (i === selectedIdx) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.disabled = count <= 1;
+      sel.addEventListener('change', () => onChange(parseInt(sel.value, 10) || 0));
+      wrap.appendChild(sel);
+      return wrap;
+    }
+
+    function syncOtherDimInputs() {
+      otherDimsFormEl.querySelectorAll('input[data-slice-dim]').forEach((inp) => {
+        if (document.activeElement === inp) return;
+        const d = parseInt(inp.dataset.sliceDim, 10);
+        inp.value = fmtNum(proj.fixedValues[d] || 0, 2);
+      });
+    }
+
+    function computeDimRange(samples, dimIdx, includeVal) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const s of samples) {
+        const v = Number(s.x[dimIdx]);
+        if (Number.isFinite(v)) {
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+      }
+      if (Number.isFinite(includeVal)) {
+        if (includeVal < lo) lo = includeVal;
+        if (includeVal > hi) hi = includeVal;
+      }
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+        lo = -1.5;
+        hi = 1.5;
+      }
+      const span = Math.max(1.4, hi - lo);
+      return { min: lo - span * 0.25, max: hi + span * 0.25 };
+    }
+
+    function renderSlicePicker(state) {
+      const { analysis, samples } = state;
+      const otherDims = getOtherDimIndices(analysis.inputDim);
+      if (otherDims.length !== 1 && otherDims.length !== 2) {
+        lastPickerGeom = null;
+        return;
+      }
+
+      const { w, h, dpr } = resizeCanvas(slicePickerCanvas);
+      pickerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      pickerCtx.clearRect(0, 0, w, h);
+
+      if (otherDims.length === 1) {
+        const dimIdx = otherDims[0];
+        const curVal = proj.fixedValues[dimIdx] || 0;
+        const range = computeDimRange(samples, dimIdx, curVal);
+        const padL = 34;
+        const padR = 16;
+        const lineY = h * 0.52;
+
+        lastPickerGeom = {
+          kind: 'line',
+          dimIdx,
+          padL,
+          padR,
+          w,
+          minV: range.min,
+          maxV: range.max
+        };
+
+        const toPx = (v) => padL + ((v - range.min) / (range.max - range.min)) * (w - padL - padR);
+
+        // Label on left
+        pickerCtx.font = '600 11px "JetBrains Mono", monospace';
+        pickerCtx.fillStyle = '#94a3b8';
+        pickerCtx.textAlign = 'left';
+        pickerCtx.textBaseline = 'middle';
+        pickerCtx.fillText(`x${dimIdx + 1}`, 8, lineY);
+
+        // Axis track
+        pickerCtx.strokeStyle = '#334155';
+        pickerCtx.lineWidth = 2;
+        pickerCtx.beginPath();
+        pickerCtx.moveTo(padL, lineY);
+        pickerCtx.lineTo(w - padR, lineY);
+        pickerCtx.stroke();
+
+        // Ticks
+        pickerCtx.font = '9.5px "JetBrains Mono", monospace';
+        pickerCtx.fillStyle = '#64748b';
+        pickerCtx.textAlign = 'center';
+        pickerCtx.textBaseline = 'top';
+        for (let i = 0; i <= 4; i++) {
+          const t = i / 4;
+          const vx = lerp(range.min, range.max, t);
+          const px = toPx(vx);
+          pickerCtx.strokeStyle = '#475569';
+          pickerCtx.lineWidth = 1;
+          pickerCtx.beginPath();
+          pickerCtx.moveTo(px, lineY - 4);
+          pickerCtx.lineTo(px, lineY + 4);
+          pickerCtx.stroke();
+          pickerCtx.fillText(fmtNum(vx, 1), px, lineY + 7);
+        }
+
+        // Sample projection ticks
+        for (const s of samples) {
+          const sv = Number(s.x[dimIdx]);
+          if (!Number.isFinite(sv)) continue;
+          const spx = toPx(sv);
+          pickerCtx.fillStyle = 'rgba(251, 113, 133, 0.75)';
+          pickerCtx.beginPath();
+          pickerCtx.arc(spx, lineY, 3, 0, Math.PI * 2);
+          pickerCtx.fill();
+        }
+
+        // Current draggable handle
+        const hx = toPx(curVal);
+        pickerCtx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+        pickerCtx.beginPath();
+        pickerCtx.arc(hx, lineY, 10, 0, Math.PI * 2);
+        pickerCtx.fill();
+
+        pickerCtx.fillStyle = '#38bdf8';
+        pickerCtx.strokeStyle = '#ffffff';
+        pickerCtx.lineWidth = 1.6;
+        pickerCtx.beginPath();
+        pickerCtx.arc(hx, lineY, 5.5, 0, Math.PI * 2);
+        pickerCtx.fill();
+        pickerCtx.stroke();
+
+        // Value bubble above handle
+        pickerCtx.font = '600 10px "JetBrains Mono", monospace';
+        pickerCtx.fillStyle = '#bae6fd';
+        pickerCtx.textAlign = 'center';
+        pickerCtx.textBaseline = 'bottom';
+        pickerCtx.fillText(fmtNum(curVal, 2), clamp(hx, padL + 14, w - padR - 14), lineY - 8);
+      } else if (otherDims.length === 2) {
+        const dimX = otherDims[0];
+        const dimY = otherDims[1];
+        const curX = proj.fixedValues[dimX] || 0;
+        const curY = proj.fixedValues[dimY] || 0;
+        const rX = computeDimRange(samples, dimX, curX);
+        const rY = computeDimRange(samples, dimY, curY);
+
+        const padL = 34;
+        const padR = 14;
+        const padT = 14;
+        const padB = 22;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+
+        lastPickerGeom = {
+          kind: 'plane',
+          dimX,
+          dimY,
+          padL,
+          padR,
+          padT,
+          padB,
+          w,
+          h,
+          xMin: rX.min,
+          xMax: rX.max,
+          yMin: rY.min,
+          yMax: rY.max
+        };
+
+        const toPx = (v) => padL + ((v - rX.min) / (rX.max - rX.min)) * plotW;
+        const toPy = (v) => padT + ((rY.max - v) / (rY.max - rY.min)) * plotH;
+
+        // Grid
+        pickerCtx.strokeStyle = 'rgba(54, 71, 102, 0.35)';
+        pickerCtx.lineWidth = 1;
+        pickerCtx.font = '9px "JetBrains Mono", monospace';
+        pickerCtx.fillStyle = '#64748b';
+        for (let i = 0; i <= 4; i++) {
+          const t = i / 4;
+          const gx = lerp(padL, w - padR, t);
+          pickerCtx.beginPath();
+          pickerCtx.moveTo(gx, padT);
+          pickerCtx.lineTo(gx, h - padB);
+          pickerCtx.stroke();
+          if (i % 2 === 0) {
+            pickerCtx.textAlign = 'center';
+            pickerCtx.textBaseline = 'top';
+            pickerCtx.fillText(fmtNum(lerp(rX.min, rX.max, t), 1), gx, h - padB + 4);
+          }
+
+          const gy = lerp(h - padB, padT, t);
+          pickerCtx.beginPath();
+          pickerCtx.moveTo(padL, gy);
+          pickerCtx.lineTo(w - padR, gy);
+          pickerCtx.stroke();
+          if (i % 2 === 0) {
+            pickerCtx.textAlign = 'right';
+            pickerCtx.textBaseline = 'middle';
+            pickerCtx.fillText(fmtNum(lerp(rY.min, rY.max, t), 1), padL - 4, gy);
+          }
+        }
+
+        // Zero axes
+        pickerCtx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        if (rX.min < 0 && rX.max > 0) {
+          const zx = toPx(0);
+          pickerCtx.beginPath();
+          pickerCtx.moveTo(zx, padT);
+          pickerCtx.lineTo(zx, h - padB);
+          pickerCtx.stroke();
+        }
+        if (rY.min < 0 && rY.max > 0) {
+          const zy = toPy(0);
+          pickerCtx.beginPath();
+          pickerCtx.moveTo(padL, zy);
+          pickerCtx.lineTo(w - padR, zy);
+          pickerCtx.stroke();
+        }
+
+        // Axis labels
+        pickerCtx.fillStyle = '#94a3b8';
+        pickerCtx.font = '600 10px "JetBrains Mono", monospace';
+        pickerCtx.textAlign = 'right';
+        pickerCtx.textBaseline = 'bottom';
+        pickerCtx.fillText(`x${dimX + 1}`, w - padR - 2, h - padB - 2);
+        pickerCtx.textAlign = 'left';
+        pickerCtx.textBaseline = 'top';
+        pickerCtx.fillText(`x${dimY + 1}`, padL + 4, padT + 2);
+
+        // Projected samples
+        for (const s of samples) {
+          const sx = Number(s.x[dimX]);
+          const sy = Number(s.x[dimY]);
+          if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+          pickerCtx.fillStyle = 'rgba(251, 113, 133, 0.65)';
+          pickerCtx.beginPath();
+          pickerCtx.arc(toPx(sx), toPy(sy), 3, 0, Math.PI * 2);
+          pickerCtx.fill();
+        }
+
+        // Crosshair & draggable point
+        const hx = toPx(curX);
+        const hy = toPy(curY);
+        pickerCtx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+        pickerCtx.lineWidth = 1;
+        pickerCtx.setLineDash([3, 3]);
+        pickerCtx.beginPath();
+        pickerCtx.moveTo(hx, padT);
+        pickerCtx.lineTo(hx, h - padB);
+        pickerCtx.moveTo(padL, hy);
+        pickerCtx.lineTo(w - padR, hy);
+        pickerCtx.stroke();
+        pickerCtx.setLineDash([]);
+
+        pickerCtx.fillStyle = '#38bdf8';
+        pickerCtx.strokeStyle = '#ffffff';
+        pickerCtx.lineWidth = 1.6;
+        pickerCtx.beginPath();
+        pickerCtx.arc(hx, hy, 5, 0, Math.PI * 2);
+        pickerCtx.fill();
+        pickerCtx.stroke();
+      }
+    }
+
+    // ==================== SLICE EVALUATION ====================
+    function eval1DSlice(analysis, xVal) {
+      const vec = new Array(analysis.inputDim);
+      for (let i = 0; i < analysis.inputDim; i++) {
+        vec[i] = proj.fixedValues[i] || 0;
+      }
+      vec[proj.axisA] = xVal;
+      const pred = NNLab.Engine.predictPoint(analysis, vec);
+      return pred ? pred[proj.outAxis] || 0 : 0;
+    }
+
+    function eval2DSlice(analysis, x1Val, x2Val) {
+      const vec = new Array(analysis.inputDim);
+      for (let i = 0; i < analysis.inputDim; i++) {
+        vec[i] = proj.fixedValues[i] || 0;
+      }
+      vec[proj.axisA] = x1Val;
+      vec[proj.axisB] = x2Val;
+      const pred = NNLab.Engine.predictPoint(analysis, vec);
+      return pred ? pred[proj.outAxis] || 0 : 0;
+    }
+
+    function sampleSliceAlpha(sample, otherDims) {
+      if (otherDims.length === 0) return 1;
+      let distSq = 0;
+      for (const idx of otherDims) {
+        const diff = (Number(sample.x[idx]) || 0) - (proj.fixedValues[idx] || 0);
+        distSq += diff * diff;
+      }
+      return clamp(Math.exp(-distSq * 1.4), 0.22, 1);
+    }
+
+    // ==================== 1 -> 1 CURVE PLOT ====================
+    function render1DPlane(state, w, h, otherDims) {
+      const { analysis, samples, inspectedSampleIdx } = state;
+      const axisA = proj.axisA;
+      const outIdx = proj.outAxis;
+      const padL = 42;
+      const padR = 16;
+      const padT = 16;
+      const padB = 28;
+
+      const xRange = computeDimRange(samples, axisA);
+      const xMin = xRange.min;
+      const xMax = xRange.max;
+
+      const N = 200;
+      const xs = new Array(N);
+      const ys = new Array(N);
       let yMin = Infinity;
       let yMax = -Infinity;
 
-      for (const s of samples) {
-        const x = Number(s.x[0]);
-        const y = Number(s.y[0]);
-        if (Number.isFinite(x)) {
-          if (x < xMin) xMin = x;
-          if (x > xMax) xMax = x;
-        }
-        if (Number.isFinite(y)) {
-          if (y < yMin) yMin = y;
-          if (y > yMax) yMax = y;
-        }
-      }
-
-      if (!Number.isFinite(xMin) || !Number.isFinite(xMax)) {
-        xMin = -2;
-        xMax = 2;
-      }
-      const xSpan = Math.max(1.5, xMax - xMin);
-      xMin -= xSpan * 0.22;
-      xMax += xSpan * 0.22;
-
-      for (const yv of curveYVals) {
+      for (let i = 0; i < N; i++) {
+        const xv = lerp(xMin, xMax, i / (N - 1));
+        xs[i] = xv;
+        const yv = eval1DSlice(analysis, xv);
+        ys[i] = yv;
         if (Number.isFinite(yv)) {
           if (yv < yMin) yMin = yv;
           if (yv > yMax) yMax = yv;
         }
       }
 
-      if (!Number.isFinite(yMin) || !Number.isFinite(yMax)) {
+      for (const s of samples) {
+        const dArr = s.d || s.y || [];
+        const dVal = Number(dArr[outIdx]);
+        if (Number.isFinite(dVal)) {
+          if (dVal < yMin) yMin = dVal;
+          if (dVal > yMax) yMax = dVal;
+        }
+      }
+      if (!Number.isFinite(yMin)) {
         yMin = -1;
         yMax = 1;
       }
       const ySpan = Math.max(1.0, yMax - yMin);
-      yMin -= ySpan * 0.18;
-      yMax += ySpan * 0.18;
+      yMin -= ySpan * 0.16;
+      yMax += ySpan * 0.16;
 
-      return { xMin, xMax, yMin, yMax };
-    }
-
-    function render1DPlane(state, w, h) {
-      const { analysis, samples, inspectedSampleIdx } = state;
-      const padL = 42;
-      const padR = 16;
-      const padT = 18;
-      const padB = 30;
-
-      // Preliminary x-range from samples
-      let xMin = Infinity;
-      let xMax = -Infinity;
-      for (const s of samples) {
-        const xv = Number(s.x[0]);
-        if (Number.isFinite(xv)) {
-          if (xv < xMin) xMin = xv;
-          if (xv > xMax) xMax = xv;
-        }
-      }
-      if (!Number.isFinite(xMin)) {
-        xMin = -2;
-        xMax = 2;
-      }
-      const xSpan = Math.max(1.6, xMax - xMin);
-      xMin -= xSpan * 0.24;
-      xMax += xSpan * 0.24;
-
-      const N = 200;
-      const xs = new Array(N);
-      const ys = new Array(N);
-      for (let i = 0; i < N; i++) {
-        const xv = lerp(xMin, xMax, i / (N - 1));
-        xs[i] = xv;
-        const pred = NNLab.Engine.predictPoint(analysis, [xv]);
-        ys[i] = pred ? pred[0] : 0;
-      }
-
-      const bounds = compute1DBounds(samples, ys);
-      bounds.xMin = xMin;
-      bounds.xMax = xMax;
-      const yMin = bounds.yMin;
-      const yMax = bounds.yMax;
       lastBounds1D = { w, h, padL, padR, padT, padB, xMin, xMax, yMin, yMax };
 
       const plotW = w - padL - padR;
@@ -285,11 +793,10 @@
       const toPx = (x) => padL + ((x - xMin) / (xMax - xMin)) * plotW;
       const toPy = (y) => padT + ((yMax - y) / (yMax - yMin)) * plotH;
 
-      // Background
       ctx.fillStyle = '#0b1019';
       ctx.fillRect(0, 0, w, h);
 
-      // Grid lines
+      // Grid & ticks
       ctx.strokeStyle = 'rgba(54, 71, 102, 0.35)';
       ctx.lineWidth = 1;
       const ticks = 4;
@@ -299,27 +806,25 @@
       for (let i = 0; i <= ticks; i++) {
         const t = i / ticks;
         const gx = lerp(padL, w - padR, t);
-        const xv = lerp(xMin, xMax, t);
         ctx.beginPath();
         ctx.moveTo(gx, padT);
         ctx.lineTo(gx, h - padB);
         ctx.stroke();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        ctx.fillText(fmtNum(xv, 1), gx, h - padB + 6);
+        ctx.fillText(fmtNum(lerp(xMin, xMax, t), 1), gx, h - padB + 5);
 
         const gy = lerp(h - padB, padT, t);
-        const yv = lerp(yMin, yMax, t);
         ctx.beginPath();
         ctx.moveTo(padL, gy);
         ctx.lineTo(w - padR, gy);
         ctx.stroke();
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
-        ctx.fillText(fmtNum(yv, 1), padL - 6, gy);
+        ctx.fillText(fmtNum(lerp(yMin, yMax, t), 1), padL - 6, gy);
       }
 
-      // Zero axes if inside range
+      // Zero axes
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
       ctx.lineWidth = 1.2;
       if (xMin < 0 && xMax > 0) {
@@ -337,23 +842,23 @@
         ctx.stroke();
       }
 
-      // Axis titles
+      // Minimal axis variable names
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px "Inter", sans-serif';
+      ctx.font = '600 10.5px "JetBrains Mono", monospace';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
-      ctx.fillText('x', w - padR, h - padB - 4);
+      ctx.fillText(`x${axisA + 1}`, w - padR - 2, h - padB - 4);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText('ŷ = f(x)', padL + 6, padT + 2);
+      ctx.fillText(analysis.outputDim > 1 ? `y${outIdx + 1}` : 'y', padL + 5, padT + 2);
 
-      // Clip to plot area for curve
+      // Clip plot area
       ctx.save();
       ctx.beginPath();
       ctx.rect(padL, padT, plotW, plotH);
       ctx.clip();
 
-      // Curve glow
+      // Curve
       ctx.beginPath();
       for (let i = 0; i < N; i++) {
         const px = toPx(xs[i]);
@@ -361,28 +866,30 @@
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
       ctx.lineWidth = 6;
       ctx.stroke();
-
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2.4;
       ctx.stroke();
 
-      // Residual lines & sample points
+      // Samples
       for (let idx = 0; idx < samples.length; idx++) {
         const s = samples[idx];
-        const sx = Number(s.x[0]);
-        const sy = Number(s.y[0]);
+        const sx = Number(s.x[axisA]);
+        const dArr = s.d || s.y || [];
+        const sy = Number(dArr[outIdx]);
         if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
-        const predVec = NNLab.Engine.predictPoint(analysis, [sx]);
-        const pyHat = predVec ? predVec[0] : 0;
 
+        const alpha = sampleSliceAlpha(s, otherDims);
+        const pyHat = eval1DSlice(analysis, sx);
         const px = toPx(sx);
         const pyTarget = toPy(sy);
         const pyPred = toPy(pyHat);
 
-        // Error residual line
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
         ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
         ctx.lineWidth = 1.4;
         ctx.setLineDash([3, 3]);
@@ -392,19 +899,17 @@
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Predicted point on curve
         ctx.fillStyle = '#38bdf8';
         ctx.beginPath();
-        ctx.arc(px, pyPred, 3, 0, Math.PI * 2);
+        ctx.arc(px, pyPred, 2.8, 0, Math.PI * 2);
         ctx.fill();
 
-        // Target point
         const isInspected = idx === inspectedSampleIdx;
         if (isInspected) {
-          ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+          ctx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(px, pyTarget, 8.5, 0, Math.PI * 2);
+          ctx.arc(px, pyTarget, 8, 0, Math.PI * 2);
           ctx.stroke();
         }
 
@@ -412,12 +917,13 @@
         ctx.strokeStyle = '#0b1019';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(px, pyTarget, isInspected ? 5.2 : 4.2, 0, Math.PI * 2);
+        ctx.arc(px, pyTarget, isInspected ? 5 : 4.1, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.restore();
       }
 
-      // Hover crosshair
+      // Hover readout
       if (
         hover1D &&
         hover1D.px >= padL &&
@@ -426,8 +932,7 @@
         hover1D.py <= h - padB
       ) {
         const hx = xMin + ((hover1D.px - padL) / plotW) * (xMax - xMin);
-        const pred = NNLab.Engine.predictPoint(analysis, [hx]);
-        const hy = pred ? pred[0] : 0;
+        const hy = eval1DSlice(analysis, hx);
         const hpy = toPy(hy);
 
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
@@ -441,76 +946,47 @@
 
         ctx.fillStyle = '#34d399';
         ctx.beginPath();
-        ctx.arc(hover1D.px, hpy, 4.5, 0, Math.PI * 2);
+        ctx.arc(hover1D.px, hpy, 4.2, 0, Math.PI * 2);
         ctx.fill();
 
-        const label = `x=${fmtNum(hx, 2)}, ŷ=${fmtNum(hy, 3)}`;
-        ctx.font = '10.5px "JetBrains Mono", monospace';
-        const tw = ctx.measureText(label).width + 12;
+        const label = `x${axisA + 1}=${fmtNum(hx, 2)}, y=${fmtNum(hy, 3)}`;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        const tw = ctx.measureText(label).width + 10;
         const bx = clamp(hover1D.px + 8, padL + 4, w - padR - tw - 4);
-        const by = clamp(hpy - 24, padT + 4, h - padB - 24);
+        const by = clamp(hpy - 22, padT + 4, h - padB - 22);
         ctx.fillStyle = 'rgba(13, 18, 29, 0.92)';
         ctx.strokeStyle = '#364766';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(bx, by, tw, 20, 5);
+        ctx.roundRect(bx, by, tw, 18, 5);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#e2e8f0';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, bx + 6, by + 10);
+        ctx.fillText(label, bx + 5, by + 9);
       }
 
       ctx.restore();
     }
 
-    function compute2DDomain(samples) {
-      let x1Min = Infinity;
-      let x1Max = -Infinity;
-      let x2Min = Infinity;
-      let x2Max = -Infinity;
-      for (const s of samples) {
-        const a = Number(s.x[0]);
-        const b = Number(s.x[1]);
-        if (Number.isFinite(a)) {
-          if (a < x1Min) x1Min = a;
-          if (a > x1Max) x1Max = a;
-        }
-        if (Number.isFinite(b)) {
-          if (b < x2Min) x2Min = b;
-          if (b > x2Max) x2Max = b;
-        }
-      }
-      if (!Number.isFinite(x1Min)) {
-        x1Min = -1;
-        x1Max = 1;
-      }
-      if (!Number.isFinite(x2Min)) {
-        x2Min = -1;
-        x2Max = 1;
-      }
-      const s1 = Math.max(1.2, x1Max - x1Min);
-      const s2 = Math.max(1.2, x2Max - x2Min);
-      return {
-        x1Min: x1Min - s1 * 0.25,
-        x1Max: x1Max + s1 * 0.25,
-        x2Min: x2Min - s2 * 0.25,
-        x2Max: x2Max + s2 * 0.25
-      };
-    }
-
-    function compute2DOutputRange(samples, gridVals, analysis) {
-      // If final activation is sigmoid, [0, 1] is the canonical readable probability range
+    // ==================== 2 -> 1 3D SURFACE & HEATMAP ====================
+    function compute2DOutputRange(samples, gridVals, analysis, outIdx) {
       const outNode = analysis.outputNode;
-      if (outNode && outNode.type === 'activation' && outNode.activation === 'sigmoid') {
+      const isProb =
+        outNode &&
+        outNode.type === 'activation' &&
+        (outNode.activation === 'sigmoid' || outNode.activation === 'softmax');
+
+      if (isProb) {
         let lo = 0;
         let hi = 1;
         for (const s of samples) {
-          const y = Number(s.y[0]);
-          if (Number.isFinite(y)) {
-            if (y < lo) lo = y;
-            if (y > hi) hi = y;
+          const dArr = s.d || s.y || [];
+          const dVal = Number(dArr[outIdx]);
+          if (Number.isFinite(dVal)) {
+            if (dVal < lo) lo = dVal;
+            if (dVal > hi) hi = dVal;
           }
         }
         return { yMin: lo, yMax: hi };
@@ -525,10 +1001,11 @@
         }
       }
       for (const s of samples) {
-        const y = Number(s.y[0]);
-        if (Number.isFinite(y)) {
-          if (y < yMin) yMin = y;
-          if (y > yMax) yMax = y;
+        const dArr = s.d || s.y || [];
+        const dVal = Number(dArr[outIdx]);
+        if (Number.isFinite(dVal)) {
+          if (dVal < yMin) yMin = dVal;
+          if (dVal > yMax) yMax = dVal;
         }
       }
       if (!Number.isFinite(yMin)) {
@@ -539,42 +1016,45 @@
       return { yMin: yMin - span * 0.12, yMax: yMax + span * 0.12 };
     }
 
-    function render2DSurface3D(state, w, h) {
+    function render2DSurface3D(state, w, h, otherDims) {
       const { analysis, samples, inspectedSampleIdx } = state;
-      const dom = compute2DDomain(samples);
+      const axisA = proj.axisA;
+      const axisB = proj.axisB;
+      const outIdx = proj.outAxis;
 
-      const G = 20; // 20x20 mesh -> 361 quads, very smooth and 60fps fast
+      const r1 = computeDimRange(samples, axisA);
+      const r2 = computeDimRange(samples, axisB);
+
+      const G = 20;
       const grid = new Array(G);
       const flatVals = [];
       for (let r = 0; r < G; r++) {
         const row = new Array(G);
-        const x2 = lerp(dom.x2Min, dom.x2Max, r / (G - 1));
+        const x2 = lerp(r2.min, r2.max, r / (G - 1));
         for (let c = 0; c < G; c++) {
-          const x1 = lerp(dom.x1Min, dom.x1Max, c / (G - 1));
-          const pred = NNLab.Engine.predictPoint(analysis, [x1, x2]);
-          const y = pred ? pred[0] : 0;
+          const x1 = lerp(r1.min, r1.max, c / (G - 1));
+          const y = eval2DSlice(analysis, x1, x2);
           row[c] = { x1, x2, y };
           flatVals.push(y);
         }
         grid[r] = row;
       }
 
-      const yRange = compute2DOutputRange(samples, flatVals, analysis);
-      const normX1 = (v) => ((v - dom.x1Min) / (dom.x1Max - dom.x1Min)) * 2 - 1;
-      const normX2 = (v) => ((v - dom.x2Min) / (dom.x2Max - dom.x2Min)) * 2 - 1;
+      const yRange = compute2DOutputRange(samples, flatVals, analysis, outIdx);
+      const normX1 = (v) => ((v - r1.min) / (r1.max - r1.min)) * 2 - 1;
+      const normX2 = (v) => ((v - r2.min) / (r2.max - r2.min)) * 2 - 1;
       const normY = (v) => ((v - yRange.yMin) / Math.max(1e-6, yRange.yMax - yRange.yMin)) * 1.55 - 0.78;
 
       const cosY = Math.cos(camera.yaw);
       const sinY = Math.sin(camera.yaw);
       const cosP = Math.cos(camera.pitch);
       const sinP = Math.sin(camera.pitch);
-      const scale = Math.min(w, h) * 0.36 * camera.zoom;
+      const scale = Math.min(w, h) * 0.37 * camera.zoom;
       const cx = w * 0.5;
-      const cy = h * 0.54;
+      const cy = h * 0.53;
       const camDist = 4.6;
 
       function project(nx, ny, nz) {
-        // nx = x1, nz = x2, ny = height (y)
         const rx = nx * cosY - nz * sinY;
         const rz = nx * sinY + nz * cosY;
         const ry = ny * cosP - rz * sinP;
@@ -587,11 +1067,10 @@
         };
       }
 
-      // Clear background
       ctx.fillStyle = '#0b1019';
       ctx.fillRect(0, 0, w, h);
 
-      // Draw 3D coordinate floor grid & bounding axes
+      // Floor grid
       const yFloor = -0.78;
       const yCeil = 0.77;
       ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)';
@@ -613,44 +1092,42 @@
         ctx.stroke();
       }
 
-      // Draw primary axes (x1, x2, y)
+      // Primary axes
       const o = project(-1, yFloor, -1);
       const ax1 = project(1.12, yFloor, -1);
       const ax2 = project(-1, yFloor, 1.12);
       const ay = project(-1, yCeil + 0.14, -1);
 
       ctx.lineWidth = 1.6;
-      // x1 axis
       ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
       ctx.beginPath();
       ctx.moveTo(o.sx, o.sy);
       ctx.lineTo(ax1.sx, ax1.sy);
       ctx.stroke();
-      // x2 axis
+
       ctx.strokeStyle = 'rgba(167, 139, 250, 0.78)';
       ctx.beginPath();
       ctx.moveTo(o.sx, o.sy);
       ctx.lineTo(ax2.sx, ax2.sy);
       ctx.stroke();
-      // y axis
+
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
       ctx.beginPath();
       ctx.moveTo(o.sx, o.sy);
       ctx.lineTo(ay.sx, ay.sy);
       ctx.stroke();
 
-      // Axis labels
-      ctx.font = '600 10.5px "JetBrains Mono", monospace';
+      ctx.font = '600 10px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#6ee7b7';
-      ctx.fillText(`x₁ [${fmtNum(dom.x1Min, 1)},${fmtNum(dom.x1Max, 1)}]`, ax1.sx, ax1.sy + 10);
+      ctx.fillText(`x${axisA + 1}`, ax1.sx, ax1.sy + 9);
       ctx.fillStyle = '#c4b5fd';
-      ctx.fillText(`x₂ [${fmtNum(dom.x2Min, 1)},${fmtNum(dom.x2Max, 1)}]`, ax2.sx, ax2.sy + 10);
+      ctx.fillText(`x${axisB + 1}`, ax2.sx, ax2.sy + 9);
       ctx.fillStyle = '#7dd3fc';
-      ctx.fillText(`ŷ [${fmtNum(yRange.yMin, 1)},${fmtNum(yRange.yMax, 1)}]`, ay.sx, ay.sy - 9);
+      ctx.fillText(analysis.outputDim > 1 ? `y${outIdx + 1}` : 'y', ay.sx, ay.sy - 8);
 
-      // Project mesh vertices
+      // Project mesh
       const projGrid = new Array(G);
       for (let r = 0; r < G; r++) {
         const prow = new Array(G);
@@ -670,9 +1147,7 @@
         projGrid[r] = prow;
       }
 
-      // Build painter's algorithm draw queue (quads + sample points)
       const drawables = [];
-
       for (let r = 0; r < G - 1; r++) {
         for (let c = 0; c < G - 1; c++) {
           const p00 = projGrid[r][c];
@@ -682,7 +1157,6 @@
           const avgDepth = (p00.depth + p10.depth + p11.depth + p01.depth) * 0.25;
           const avgY = (p00.yNorm + p10.yNorm + p11.yNorm + p01.yNorm) * 0.25;
 
-          // Simple directional lighting from surface normal
           const ux = p10.nx - p00.nx;
           const uy = p10.ny - p00.ny;
           const uz = p10.nz - p00.nz;
@@ -713,17 +1187,15 @@
         }
       }
 
-      // Add dataset points into the same depth buffer
       for (let idx = 0; idx < samples.length; idx++) {
         const s = samples[idx];
-        const x1 = Number(s.x[0]);
-        const x2 = Number(s.x[1]);
-        const yTrue = Number(s.y[0]);
+        const x1 = Number(s.x[axisA]);
+        const x2 = Number(s.x[axisB]);
+        const dArr = s.d || s.y || [];
+        const yTrue = Number(dArr[outIdx]);
         if (!Number.isFinite(x1) || !Number.isFinite(x2) || !Number.isFinite(yTrue)) continue;
 
-        const pred = NNLab.Engine.predictPoint(analysis, [x1, x2]);
-        const yHat = pred ? pred[0] : 0;
-
+        const yHat = eval2DSlice(analysis, x1, x2);
         const nx = normX1(x1);
         const nz = normX2(x2);
         const nyT = clamp(normY(yTrue), -1.4, 1.4);
@@ -737,12 +1209,12 @@
           depth: Math.max(pTarget.depth, pPred.depth) + 0.04,
           pTarget,
           pPred,
+          alpha: sampleSliceAlpha(s, otherDims),
           yNorm: clamp((yTrue - yRange.yMin) / Math.max(1e-6, yRange.yMax - yRange.yMin), 0, 1),
           isInspected: idx === inspectedSampleIdx
         });
       }
 
-      // Painter's sort: farthest first (smallest depth -> largest depth)
       drawables.sort((a, b) => a.depth - b.depth);
 
       for (const item of drawables) {
@@ -766,9 +1238,10 @@
           ctx.lineWidth = 0.65;
           ctx.stroke();
         } else if (item.kind === 'sample') {
-          // Vertical error drop-line from target to surface
+          ctx.save();
+          ctx.globalAlpha = item.alpha;
           ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
-          ctx.lineWidth = 1.6;
+          ctx.lineWidth = 1.5;
           ctx.setLineDash([3, 2]);
           ctx.beginPath();
           ctx.moveTo(item.pTarget.sx, item.pTarget.sy);
@@ -776,18 +1249,16 @@
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Surface anchor dot
           ctx.fillStyle = '#e2e8f0';
           ctx.beginPath();
-          ctx.arc(item.pPred.sx, item.pPred.sy, 2.4, 0, Math.PI * 2);
+          ctx.arc(item.pPred.sx, item.pPred.sy, 2.3, 0, Math.PI * 2);
           ctx.fill();
 
-          // Target sphere
           if (item.isInspected) {
             ctx.strokeStyle = '#34d399';
             ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.arc(item.pTarget.sx, item.pTarget.sy, 8.5, 0, Math.PI * 2);
+            ctx.arc(item.pTarget.sx, item.pTarget.sy, 8, 0, Math.PI * 2);
             ctx.stroke();
           }
           const col = colorRamp(item.yNorm);
@@ -795,34 +1266,39 @@
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.arc(item.pTarget.sx, item.pTarget.sy, item.isInspected ? 5.5 : 4.5, 0, Math.PI * 2);
+          ctx.arc(item.pTarget.sx, item.pTarget.sy, item.isInspected ? 5.2 : 4.3, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
+          ctx.restore();
         }
       }
     }
 
-    function render2DHeatmap(state, w, h) {
+    function render2DHeatmap(state, w, h, otherDims) {
       const { analysis, samples, inspectedSampleIdx } = state;
-      const dom = compute2DDomain(samples);
-      const padL = 40;
-      const padR = 16;
-      const padT = 16;
-      const padB = 28;
+      const axisA = proj.axisA;
+      const axisB = proj.axisB;
+      const outIdx = proj.outAxis;
+      const r1 = computeDimRange(samples, axisA);
+      const r2 = computeDimRange(samples, axisB);
+
+      const padL = 38;
+      const padR = 14;
+      const padT = 14;
+      const padB = 26;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
 
-      const G = 42;
+      const G = 40;
       const vals = new Array(G * G);
       for (let r = 0; r < G; r++) {
-        const x2 = lerp(dom.x2Max, dom.x2Min, r / (G - 1));
+        const x2 = lerp(r2.max, r2.min, r / (G - 1));
         for (let c = 0; c < G; c++) {
-          const x1 = lerp(dom.x1Min, dom.x1Max, c / (G - 1));
-          const pred = NNLab.Engine.predictPoint(analysis, [x1, x2]);
-          vals[r * G + c] = pred ? pred[0] : 0;
+          const x1 = lerp(r1.min, r1.max, c / (G - 1));
+          vals[r * G + c] = eval2DSlice(analysis, x1, x2);
         }
       }
-      const yRange = compute2DOutputRange(samples, vals, analysis);
+      const yRange = compute2DOutputRange(samples, vals, analysis, outIdx);
 
       ctx.fillStyle = '#0b1019';
       ctx.fillRect(0, 0, w, h);
@@ -838,7 +1314,6 @@
         }
       }
 
-      // Plot frame & ticks
       ctx.strokeStyle = '#364766';
       ctx.lineWidth = 1;
       ctx.strokeRect(padL, padT, plotW, plotH);
@@ -850,23 +1325,23 @@
         const px = lerp(padL, w - padR, t);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        ctx.fillText(fmtNum(lerp(dom.x1Min, dom.x1Max, t), 1), px, h - padB + 5);
+        ctx.fillText(fmtNum(lerp(r1.min, r1.max, t), 1), px, h - padB + 5);
 
         const py = lerp(h - padB, padT, t);
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
-        ctx.fillText(fmtNum(lerp(dom.x2Min, dom.x2Max, t), 1), padL - 5, py);
+        ctx.fillText(fmtNum(lerp(r2.min, r2.max, t), 1), padL - 5, py);
       }
 
-      // Draw data points
-      const toPx = (x1) => padL + ((x1 - dom.x1Min) / (dom.x1Max - dom.x1Min)) * plotW;
-      const toPy = (x2) => padT + ((dom.x2Max - x2) / (dom.x2Max - dom.x2Min)) * plotH;
+      const toPx = (x1) => padL + ((x1 - r1.min) / (r1.max - r1.min)) * plotW;
+      const toPy = (x2) => padT + ((r2.max - x2) / (r2.max - r2.min)) * plotH;
 
       for (let idx = 0; idx < samples.length; idx++) {
         const s = samples[idx];
-        const x1 = Number(s.x[0]);
-        const x2 = Number(s.x[1]);
-        const yTrue = Number(s.y[0]);
+        const x1 = Number(s.x[axisA]);
+        const x2 = Number(s.x[axisB]);
+        const dArr = s.d || s.y || [];
+        const yTrue = Number(dArr[outIdx]);
         if (!Number.isFinite(x1) || !Number.isFinite(x2)) continue;
 
         const px = toPx(x1);
@@ -874,166 +1349,68 @@
         const t = clamp((yTrue - yRange.yMin) / Math.max(1e-6, yRange.yMax - yRange.yMin), 0, 1);
         const isInspected = idx === inspectedSampleIdx;
 
+        ctx.save();
+        ctx.globalAlpha = sampleSliceAlpha(s, otherDims);
         if (isInspected) {
           ctx.strokeStyle = '#34d399';
           ctx.lineWidth = 2.2;
           ctx.beginPath();
-          ctx.arc(px, py, 9, 0, Math.PI * 2);
+          ctx.arc(px, py, 8.5, 0, Math.PI * 2);
           ctx.stroke();
         }
 
         ctx.fillStyle = rgbStr(colorRamp(t), 1);
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.arc(px, py, 5.2, 0, Math.PI * 2);
+        ctx.arc(px, py, 5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.restore();
       }
     }
 
-    function renderMultiOutputBars(state, w, h) {
-      const { analysis, samples, inspectedSampleIdx } = state;
-      const sample = samples[inspectedSampleIdx] || samples[0];
-      const pred = sample ? NNLab.Engine.predictPoint(analysis, sample.x) : null;
-      const outDim = analysis.outputDim;
-
-      ctx.fillStyle = '#0b1019';
-      ctx.fillRect(0, 0, w, h);
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px "Inter", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(
-        `当前结构为 ${analysis.inputDim}D → ${outDim}D（输入≤2D 且输出=1D 时自动显示 2D/3D 函数坐标系）`,
-        w / 2,
-        18
-      );
-
-      if (!sample || !pred) return;
-
-      const padL = 38;
-      const padR = 16;
-      const padT = 40;
-      const padB = 34;
-      const plotW = w - padL - padR;
-      const plotH = h - padT - padB;
-
-      let vMin = 0;
-      let vMax = 1;
-      for (let k = 0; k < outDim; k++) {
-        vMin = Math.min(vMin, pred[k] || 0, sample.y[k] || 0);
-        vMax = Math.max(vMax, pred[k] || 0, sample.y[k] || 0);
-      }
-      if (vMax - vMin < 0.5) vMax = vMin + 1;
-
-      const toPy = (v) => padT + ((vMax - v) / (vMax - vMin)) * plotH;
-      const zeroY = toPy(0);
-
-      // Baseline
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(padL, zeroY);
-      ctx.lineTo(w - padR, zeroY);
-      ctx.stroke();
-
-      const groupW = plotW / outDim;
-      const barW = Math.min(28, groupW * 0.3);
-
-      for (let k = 0; k < outDim; k++) {
-        const cx = padL + groupW * (k + 0.5);
-        const yHat = pred[k] || 0;
-        const yTrue = sample.y[k] || 0;
-
-        // Predicted bar
-        const py1 = toPy(yHat);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(cx - barW - 2, Math.min(py1, zeroY), barW, Math.max(2, Math.abs(zeroY - py1)));
-
-        // Target bar
-        const py2 = toPy(yTrue);
-        ctx.fillStyle = '#fb7185';
-        ctx.fillRect(cx + 2, Math.min(py2, zeroY), barW, Math.max(2, Math.abs(zeroY - py2)));
-
-        // Values & labels
-        ctx.font = '10px "JetBrains Mono", monospace';
-        ctx.fillStyle = '#7dd3fc';
-        ctx.textAlign = 'center';
-        ctx.fillText(fmtNum(yHat, 2), cx - barW / 2 - 2, Math.min(py1, zeroY) - 6);
-
-        ctx.fillStyle = '#fda4af';
-        ctx.fillText(fmtNum(yTrue, 2), cx + barW / 2 + 2, Math.min(py2, zeroY) - 6);
-
-        ctx.fillStyle = '#cbd5e1';
-        ctx.fillText(`y${k + 1}`, cx, h - padB + 14);
-      }
-
-      // Legend
-      ctx.font = '10.5px "Inter", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(padL, h - 14, 10, 8);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('预测 ŷ', padL + 14, h - 7);
-
-      ctx.fillStyle = '#fb7185';
-      ctx.fillRect(padL + 68, h - 14, 10, 8);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText(`目标 y (样本 #${inspectedSampleIdx + 1})`, padL + 82, h - 7);
-    }
-
-    function render(state) {
-      lastState = state;
+    function renderMainPlot(state) {
       const { w, h, dpr } = resizeCanvas(canvas);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const analysis = state.analysis;
       if (!analysis || !analysis.validForward) {
-        viewSwitchEl.hidden = true;
-        resetCamBtn.hidden = true;
-        modeDescEl.textContent = '等待有效网络连接';
-        overlayHintEl.textContent = '';
         ctx.fillStyle = '#0b1019';
         ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = '#64748b';
-        ctx.font = '12px "Inter", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('请确保网络从 Input 开始有效连接', w / 2, h / 2);
         return;
       }
 
-      if (analysis.inputDim === 1 && analysis.outputDim === 1) {
-        viewSwitchEl.hidden = true;
-        resetCamBtn.hidden = true;
-        canvas.style.cursor = 'crosshair';
-        modeDescEl.textContent = '平面坐标系 · 曲线 ŷ = f(x)';
-        overlayHintEl.textContent = '点击坐标系可直接添加样本点 · 虚线为预测残差';
-        render1DPlane(state, w, h);
-      } else if (analysis.inputDim === 2 && analysis.outputDim === 1) {
-        viewSwitchEl.hidden = false;
-        resetCamBtn.hidden = view2DMode !== '3d';
-        if (view2DMode === '3d') {
-          canvas.style.cursor = isDragging3D ? 'grabbing' : 'grab';
-          modeDescEl.textContent = '三维空间坐标系 · 曲面 ŷ = f(x₁, x₂)';
-          overlayHintEl.textContent = '拖动旋转 3D 曲面 · 滚轮缩放 · 虚线连接目标与曲面';
-          render2DSurface3D(state, w, h);
-        } else {
-          canvas.style.cursor = 'default';
-          modeDescEl.textContent = '二维俯视热力图 · ŷ = f(x₁, x₂)';
-          overlayHintEl.textContent = '颜色表示输出高度 · 圆点为训练样本目标值';
-          render2DHeatmap(state, w, h);
-        }
+      const otherDims = getOtherDimIndices(analysis.inputDim);
+      if (proj.activeMode === 1) {
+        canvas.style.cursor = analysis.inputDim === 1 && analysis.outputDim === 1 ? 'crosshair' : 'default';
+        render1DPlane(state, w, h, otherDims);
+      } else if (view2DMode === '3d') {
+        canvas.style.cursor = isDragging3D ? 'grabbing' : 'grab';
+        render2DSurface3D(state, w, h, otherDims);
       } else {
-        viewSwitchEl.hidden = true;
-        resetCamBtn.hidden = true;
         canvas.style.cursor = 'default';
-        modeDescEl.textContent = `多维输出对比 · ${analysis.inputDim}D → ${analysis.outputDim}D`;
-        overlayHintEl.textContent = '输入≤2D 且输出=1D 时自动切换为 2D 曲线或 3D 曲面';
-        renderMultiOutputBars(state, w, h);
+        render2DHeatmap(state, w, h, otherDims);
       }
     }
 
+    function render(state) {
+      lastState = state;
+      const analysis = state.analysis;
+      if (!analysis || !analysis.validForward) {
+        viewSwitchEl.hidden = true;
+        resetCamBtn.hidden = true;
+        projectionPanelEl.hidden = true;
+        renderMainPlot(state);
+        return;
+      }
+
+      syncProjectionState(state);
+      renderMainPlot(state);
+      renderSlicePicker(state);
+    }
+
+    // ==================== LOSS HISTORY CHART ====================
     function renderLossChart(history) {
       const { w, h, dpr } = resizeCanvas(lossCanvas);
       lossCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1041,66 +1418,165 @@
       lossCtx.fillRect(0, 0, w, h);
 
       if (!history || history.length === 0) {
-        lossTrendEl.textContent = '尚未训练';
         lossCtx.fillStyle = '#475569';
         lossCtx.font = '11px "Inter", sans-serif';
         lossCtx.textAlign = 'center';
         lossCtx.textBaseline = 'middle';
-        lossCtx.fillText('点击「单步训练」或「自动训练」查看 Loss 收敛曲线', w / 2, h / 2);
+        lossCtx.fillText('暂无训练记录', w / 2, h / 2);
         return;
       }
 
-      const latest = history[history.length - 1];
+      let minIdx = 0;
       let minVal = Infinity;
       let maxVal = -Infinity;
-      for (const v of history) {
-        if (v < minVal) minVal = v;
+      for (let i = 0; i < history.length; i++) {
+        const v = history[i].loss;
+        if (v < minVal) {
+          minVal = v;
+          minIdx = i;
+        }
         if (v > maxVal) maxVal = v;
       }
-      lossTrendEl.textContent = `当前 ${latest.toFixed(4)} · 最低 ${minVal.toFixed(4)}`;
+      const curIdx = history.length - 1;
 
-      const padL = 6;
-      const padR = 6;
-      const padT = 6;
-      const padB = 6;
-      const pw = w - padL - padR;
-      const ph = h - padT - padB;
+      const padL = 10;
+      const padR = 10;
+      const padT = 18;
+      const padB = 18;
+      const pw = Math.max(20, w - padL - padR);
+      const ph = Math.max(16, h - padT - padB);
       const span = Math.max(1e-5, maxVal - minVal);
 
-      const toX = (i) => (history.length === 1 ? padL + pw : padL + (i / (history.length - 1)) * pw);
-      const toY = (v) => padT + ((maxVal - v) / span) * ph;
+      const toX = (i) => (history.length === 1 ? padL + pw * 0.5 : padL + (i / (history.length - 1)) * pw);
+      const toY = (v) => (maxVal - minVal < 1e-9 ? padT + ph * 0.5 : padT + ((maxVal - v) / span) * ph);
 
       // Area fill
       const grad = lossCtx.createLinearGradient(0, padT, 0, h - padB);
-      grad.addColorStop(0, 'rgba(251, 113, 133, 0.34)');
+      grad.addColorStop(0, 'rgba(251, 113, 133, 0.32)');
       grad.addColorStop(1, 'rgba(251, 113, 133, 0.02)');
 
-      lossCtx.beginPath();
-      lossCtx.moveTo(toX(0), h - padB);
-      for (let i = 0; i < history.length; i++) {
-        lossCtx.lineTo(toX(i), toY(history[i]));
-      }
-      lossCtx.lineTo(toX(history.length - 1), h - padB);
-      lossCtx.closePath();
-      lossCtx.fillStyle = grad;
-      lossCtx.fill();
+      if (history.length > 1) {
+        lossCtx.beginPath();
+        lossCtx.moveTo(toX(0), h - padB);
+        for (let i = 0; i < history.length; i++) {
+          lossCtx.lineTo(toX(i), toY(history[i].loss));
+        }
+        lossCtx.lineTo(toX(history.length - 1), h - padB);
+        lossCtx.closePath();
+        lossCtx.fillStyle = grad;
+        lossCtx.fill();
 
-      // Line
-      lossCtx.beginPath();
-      for (let i = 0; i < history.length; i++) {
-        const px = toX(i);
-        const py = toY(history[i]);
-        if (i === 0) lossCtx.moveTo(px, py);
-        else lossCtx.lineTo(px, py);
+        lossCtx.beginPath();
+        for (let i = 0; i < history.length; i++) {
+          const px = toX(i);
+          const py = toY(history[i].loss);
+          if (i === 0) lossCtx.moveTo(px, py);
+          else lossCtx.lineTo(px, py);
+        }
+        lossCtx.strokeStyle = '#fb7185';
+        lossCtx.lineWidth = 1.8;
+        lossCtx.stroke();
       }
-      lossCtx.strokeStyle = '#fb7185';
-      lossCtx.lineWidth = 1.8;
-      lossCtx.stroke();
+
+      // Helper to draw an annotated point
+      function drawPointAndLabel(pt, px, py, color, preferAbove) {
+        lossCtx.fillStyle = color;
+        lossCtx.strokeStyle = '#0c121c';
+        lossCtx.lineWidth = 1.6;
+        lossCtx.beginPath();
+        lossCtx.arc(px, py, 3.8, 0, Math.PI * 2);
+        lossCtx.fill();
+        lossCtx.stroke();
+
+        const label = `${pt.epoch}轮${pt.loss.toFixed(4)}`;
+        lossCtx.font = '600 10px "JetBrains Mono", monospace';
+        const tw = lossCtx.measureText(label).width;
+
+        // Place text to the left if near right edge, otherwise slightly right
+        let tx = px + 6;
+        if (tx + tw > w - 4) {
+          tx = px - tw - 6;
+        }
+        tx = clamp(tx, 4, Math.max(4, w - tw - 4));
+
+        let ty = preferAbove ? py - 9 : py + 11;
+        ty = clamp(ty, 10, h - 7);
+
+        // Subtle pill background for readability over curve
+        lossCtx.fillStyle = 'rgba(12, 18, 28, 0.84)';
+        lossCtx.fillRect(tx - 2, ty - 7, tw + 4, 13);
+
+        lossCtx.fillStyle = color;
+        lossCtx.textAlign = 'left';
+        lossCtx.textBaseline = 'middle';
+        lossCtx.fillText(label, tx, ty);
+      }
+
+      if (minIdx === curIdx) {
+        const pt = history[curIdx];
+        drawPointAndLabel(pt, toX(curIdx), toY(pt.loss), '#34d399', true);
+      } else {
+        const minPt = history[minIdx];
+        const curPt = history[curIdx];
+        const minX = toX(minIdx);
+        const minY = toY(minPt.loss);
+        const curX = toX(curIdx);
+        const curY = toY(curPt.loss);
+
+        // Put min label below (or above if too close to bottom) and current label above
+        const minPreferAbove = minY > h - 22;
+        const curPreferAbove = !minPreferAbove || curY > 22;
+        drawPointAndLabel(minPt, minX, minY, '#34d399', minPreferAbove);
+        drawPointAndLabel(curPt, curX, curY, '#fb7185', curPreferAbove);
+      }
+    }
+
+    function getSettings() {
+      return {
+        preferredMode: proj.preferredMode,
+        view2DMode,
+        axisA: proj.axisA,
+        axisB: proj.axisB,
+        outAxis: proj.outAxis,
+        fixedValues: proj.fixedValues.slice(),
+        camera: {
+          yaw: camera.yaw,
+          pitch: camera.pitch,
+          zoom: camera.zoom
+        }
+      };
+    }
+
+    function applySettings(settings) {
+      if (!settings || typeof settings !== 'object') return;
+      if (settings.preferredMode === 1 || settings.preferredMode === 2) {
+        proj.preferredMode = settings.preferredMode;
+      }
+      if (settings.view2DMode === '2d' || settings.view2DMode === '3d') {
+        view2DMode = settings.view2DMode;
+        viewSwitchEl.querySelectorAll('.seg-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.vizView === view2DMode);
+        });
+      }
+      if (Number.isInteger(settings.axisA) && settings.axisA >= 0) proj.axisA = settings.axisA;
+      if (Number.isInteger(settings.axisB) && settings.axisB >= 0) proj.axisB = settings.axisB;
+      if (Number.isInteger(settings.outAxis) && settings.outAxis >= 0) proj.outAxis = settings.outAxis;
+      if (Array.isArray(settings.fixedValues)) {
+        proj.fixedValues = settings.fixedValues.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+      }
+      if (settings.camera && typeof settings.camera === 'object') {
+        if (Number.isFinite(settings.camera.yaw)) camera.yaw = settings.camera.yaw;
+        if (Number.isFinite(settings.camera.pitch)) camera.pitch = clamp(settings.camera.pitch, 0.12, 1.38);
+        if (Number.isFinite(settings.camera.zoom)) camera.zoom = clamp(settings.camera.zoom, 0.55, 1.9);
+      }
+      proj.lastUiKey = '';
     }
 
     return {
       render,
-      renderLossChart
+      renderLossChart,
+      getSettings,
+      applySettings
     };
   }
 

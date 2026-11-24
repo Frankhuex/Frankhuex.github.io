@@ -9,6 +9,25 @@
     return `${prefix}_${Date.now().toString(36)}_${uidCounter}`;
   }
 
+  const SUP_MAP = {
+    '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+    '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+    '+': '⁺', '-': '⁻', '(': '⁽', ')': '⁾', '×': 'ˣ',
+    n: 'ⁿ', K: 'ᴷ', P: 'ᴾ', T: 'ᵀ'
+  };
+  const SUB_MAP = {
+    '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄',
+    '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉'
+  };
+
+  function toSup(val) {
+    return String(val).replace(/[0-9+\-()×nKPT]/g, (ch) => SUP_MAP[ch] || ch);
+  }
+
+  function toSub(val) {
+    return String(val).replace(/[0-9]/g, (ch) => SUB_MAP[ch] || ch);
+  }
+
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
@@ -24,28 +43,82 @@
     return v > 0 ? '+' + s : s;
   }
 
+  function createFormulaBox(labelText, lines) {
+    const section = document.createElement('div');
+    section.className = 'formula-section';
+
+    const title = document.createElement('h3');
+    title.className = 'inspector-subheading';
+    title.textContent = labelText || '公式';
+    section.appendChild(title);
+
+    const box = document.createElement('div');
+    box.className = 'formula-box';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'formula-lines';
+
+    for (const item of lines) {
+      const lineEl = document.createElement('div');
+      lineEl.className = 'formula-line';
+      if (global.katex && typeof global.katex.render === 'function') {
+        try {
+          global.katex.render(item.tex, lineEl, {
+            displayMode: false,
+            throwOnError: false
+          });
+        } catch (_) {
+          lineEl.innerHTML = `<span class="formula-fallback">${item.fallback}</span>`;
+        }
+      } else {
+        lineEl.innerHTML = `<span class="formula-fallback">${item.fallback}</span>`;
+      }
+      wrap.appendChild(lineEl);
+    }
+
+    box.appendChild(wrap);
+    section.appendChild(box);
+    return section;
+  }
+
   function initApp() {
     // DOM References
-    const presetSelect = document.getElementById('presetSelect');
+    const projectNameText = document.getElementById('projectNameText');
+    const btnEditProjectName = document.getElementById('btnEditProjectName');
+    const projectNameInput = document.getElementById('projectNameInput');
+    const btnOpenPresetModal = document.getElementById('btnOpenPresetModal');
+    const btnDownloadProject = document.getElementById('btnDownloadProject');
+    const btnLoadProject = document.getElementById('btnLoadProject');
+    const btnOpenPromptModal = document.getElementById('btnOpenPromptModal');
+    const projectFileInput = document.getElementById('projectFileInput');
+    const projectToast = document.getElementById('projectToast');
+    const presetModal = document.getElementById('presetModal');
+    const presetModalList = document.getElementById('presetModalList');
+    const btnClosePresetModal = document.getElementById('btnClosePresetModal');
+    const promptModal = document.getElementById('promptModal');
+    const btnClosePromptModal = document.getElementById('btnClosePromptModal');
+    const toggleIncludeProjectJson = document.getElementById('toggleIncludeProjectJson');
+    const aiPromptInput = document.getElementById('aiPromptInput');
+    const promptPreviewDetails = document.getElementById('promptPreviewDetails');
+    const promptPreviewCode = document.getElementById('promptPreviewCode');
+    const btnClearPromptInput = document.getElementById('btnClearPromptInput');
+    const btnDownloadPromptJson = document.getElementById('btnDownloadPromptJson');
+    const btnCopyPrompt = document.getElementById('btnCopyPrompt');
     const btnForward = document.getElementById('btnForward');
     const btnBackward = document.getElementById('btnBackward');
     const btnUpdate = document.getElementById('btnUpdate');
-    const btnTrainStep = document.getElementById('btnTrainStep');
     const btnAutoTrain = document.getElementById('btnAutoTrain');
-    const btnResetWeights = document.getElementById('btnResetWeights');
     const lrInput = document.getElementById('lrInput');
-    const statEpoch = document.getElementById('statEpoch');
-    const statLoss = document.getElementById('statLoss');
+    const toggleSgdMode = document.getElementById('toggleSgdMode');
 
     const modulePalette = document.getElementById('modulePalette');
-    const dataSummary = document.getElementById('dataSummary');
+    const dataCountVal = document.getElementById('dataCountVal');
+    const dataDimMapVal = document.getElementById('dataDimMapVal');
     const dataTable = document.getElementById('dataTable');
     const btnAddSample = document.getElementById('btnAddSample');
     const btnBatchImport = document.getElementById('btnBatchImport');
     const btnClearSamples = document.getElementById('btnClearSamples');
 
-    const networkStatusBadge = document.getElementById('networkStatusBadge');
-    const pipelineStageBadge = document.getElementById('pipelineStageBadge');
     const toggleWeightLabels = document.getElementById('toggleWeightLabels');
     const toggleGradLabels = document.getElementById('toggleGradLabels');
     const btnAutoLayout = document.getElementById('btnAutoLayout');
@@ -69,34 +142,147 @@
 
     // Core Application State
     const state = {
+      projectName: 'Multilayer Perceptron (MLP)',
+      currentPresetId: 'mlp',
       graph: { nodes: [], edges: [] },
       analysis: null,
-      samples: [],
+      samples: [], // Array<{ x: number[], d: number[] }>
       inspectedSampleIdx: 0,
       selectedNodeId: null,
+      sgdMode: false,
+      activeScope: { mode: 'batch', sampleIdx: 0 }, // 'batch' | 'sgd'
+      activeActionKey: null, // 'batch:fwd' | 'batch:bwd' | 'batch:upd' | 'sgd:k:fwd|bwd|upd' | null
       pipelineStage: 'idle', // 'idle' | 'forwarded' | 'backwarded' | 'updated'
       lastForward: null,
+      allPreds: null,
       epoch: 0,
-      lossHistory: [],
-      isAutoTraining: false,
-      rafId: null
+      lossHistory: [] // Array<{ epoch: number, loss: number }>
     };
+
+    // Row drag-reorder state
+    let rowDrag = null;
+
+    // Auto-save, auto-train & toast state
+    let autoSaveTimer = null;
+    let autoSaveSuspended = false;
+    let toastTimer = null;
+    let autoTrainTimer = null;
+    let isAutoTraining = false;
+
+    function stopAutoTrain(flushSave) {
+      const wasRunning = isAutoTraining;
+      isAutoTraining = false;
+      if (autoTrainTimer) {
+        clearTimeout(autoTrainTimer);
+        autoTrainTimer = null;
+      }
+      if (btnAutoTrain) {
+        btnAutoTrain.classList.remove('is-running');
+        btnAutoTrain.textContent = '持续更新';
+      }
+      if (wasRunning && flushSave) {
+        saveAutoSaveNow();
+      }
+    }
+
+    function scheduleAutoTrainTick() {
+      if (!isAutoTraining) return;
+      autoTrainTimer = setTimeout(() => {
+        autoTrainTimer = null;
+        if (!isAutoTraining) return;
+        const ok = runBatchUpdate(false);
+        const lossOk = state.lastForward && Number.isFinite(state.lastForward.batchLoss);
+        if (!ok || !lossOk) {
+          stopAutoTrain(true);
+          return;
+        }
+        scheduleAutoTrainTick();
+      }, 55);
+    }
+
+    function startAutoTrain() {
+      if (isAutoTraining) return;
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      if (!state.analysis.validTrain) return;
+      state.activeActionKey = null;
+      isAutoTraining = true;
+      btnAutoTrain.classList.add('is-running');
+      btnAutoTrain.textContent = '暂停更新';
+      const ok = runBatchUpdate(false);
+      if (!ok) {
+        stopAutoTrain(true);
+        return;
+      }
+      scheduleAutoTrainTick();
+    }
+
+    function toggleAutoTrain() {
+      if (isAutoTraining) {
+        stopAutoTrain(true);
+      } else {
+        startAutoTrain();
+      }
+    }
+
+    function showToast(msg, isError) {
+      if (!projectToast) return;
+      projectToast.textContent = msg;
+      projectToast.classList.toggle('is-error', Boolean(isError));
+      projectToast.hidden = false;
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        projectToast.hidden = true;
+        toastTimer = null;
+      }, isError ? 3600 : 2200);
+    }
+
+    function buildProjectSnapshot() {
+      return NNLab.Project.serializeProject(state, {
+        lr: getLearningRate(),
+        showWeightLabels: toggleWeightLabels.checked,
+        showGradLabels: toggleGradLabels.checked,
+        visualizer: visualizer.getSettings()
+      });
+    }
+
+    function saveAutoSaveNow() {
+      if (autoSaveSuspended) return;
+      if (autoSaveTimer) {
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = null;
+      }
+      NNLab.Project.saveToStorage(buildProjectSnapshot());
+    }
+
+    function scheduleAutoSave() {
+      if (autoSaveSuspended) return;
+      if (autoSaveTimer) clearTimeout(autoSaveTimer);
+      autoSaveTimer = setTimeout(() => {
+        autoSaveTimer = null;
+        NNLab.Project.saveToStorage(buildProjectSnapshot());
+      }, 220);
+    }
 
     // Initialize Visualizer
     const visualizer = NNLab.Visualizer.createVisualizer({
       vizCanvas: document.getElementById('vizCanvas'),
       lossCanvas: document.getElementById('lossCanvas'),
-      modeDescEl: document.getElementById('vizModeDesc'),
-      overlayHintEl: document.getElementById('vizOverlayHint'),
+      dimSwitchEl: document.getElementById('vizDimSwitch'),
       viewSwitchEl: document.getElementById('vizViewSwitch'),
       resetCamBtn: document.getElementById('btnResetCamera'),
-      lossTrendEl: document.getElementById('lossTrendText'),
-      onAdd1DPoint(xVal, yVal) {
-        stopAutoTrain();
-        state.samples.push({ x: [xVal], y: [yVal] });
+      projectionPanelEl: document.getElementById('vizProjectionPanel'),
+      axisSelectorsEl: document.getElementById('vizAxisSelectors'),
+      otherDimsFormEl: document.getElementById('vizOtherDimsForm'),
+      slicePickerWrapEl: document.getElementById('vizSlicePickerWrap'),
+      slicePickerCanvas: document.getElementById('slicePickerCanvas'),
+      onAdd1DPoint(xVal, dVal) {
+        state.samples.push({ x: [xVal], d: [dVal] });
         state.inspectedSampleIdx = state.samples.length - 1;
-        runForwardOnly();
+        runBatchForward();
         renderDataTable();
+      },
+      onSettingsChange() {
+        scheduleAutoSave();
       }
     });
 
@@ -114,34 +300,33 @@
             state.selectedNodeId = nodeId;
             graphUI.refreshValues(state);
             renderInspector();
+            scheduleAutoSave();
           }
         },
+        onLayoutChanged() {
+          scheduleAutoSave();
+        },
         onDropNewNode(spec, x, y) {
-          stopAutoTrain();
           const node = createNodeFromSpec(spec, x, y);
           state.graph.nodes.push(node);
           state.selectedNodeId = node.id;
           onTopologyChanged();
         },
         onConnect(fromId, toId) {
-          stopAutoTrain();
           const fromNode = state.graph.nodes.find((n) => n.id === fromId);
           const toNode = state.graph.nodes.find((n) => n.id === toId);
           if (!fromNode || !toNode || fromId === toId) return;
           if (fromNode.type === 'loss' || toNode.type === 'input') return;
 
-          // Keep sequential clarity: 1 outgoing edge per node, 1 incoming edge per node
           state.graph.edges = state.graph.edges.filter((e) => e.from !== fromId && e.to !== toId);
           state.graph.edges.push({ id: nextId('e'), from: fromId, to: toId });
           onTopologyChanged();
         },
         onDisconnect(edgeId) {
-          stopAutoTrain();
           state.graph.edges = state.graph.edges.filter((e) => e.id !== edgeId);
           onTopologyChanged();
         },
         onDeleteNode(nodeId) {
-          stopAutoTrain();
           state.graph.nodes = state.graph.nodes.filter((n) => n.id !== nodeId);
           state.graph.edges = state.graph.edges.filter((e) => e.from !== nodeId && e.to !== nodeId);
           if (state.selectedNodeId === nodeId) {
@@ -150,7 +335,6 @@
           onTopologyChanged();
         },
         onChangeNodeDim(nodeId, delta) {
-          stopAutoTrain();
           const node = state.graph.nodes.find((n) => n.id === nodeId);
           if (!node) return;
           if (node.type === 'input') {
@@ -165,7 +349,6 @@
           onTopologyChanged();
         },
         onChangeNodeOption(nodeId, key, val) {
-          stopAutoTrain();
           const node = state.graph.nodes.find((n) => n.id === nodeId);
           if (!node) return;
           node[key] = val;
@@ -222,14 +405,12 @@
     }
 
     function appendModuleFromPalette(spec) {
-      stopAutoTrain();
       const analysis = state.analysis;
       let x = 80;
       let y = 140;
       let attachAfter = null;
 
       if (analysis && analysis.chain.length > 0) {
-        // Attach before loss if loss is at the end and we are adding a non-loss module
         const lastNode = analysis.chain[analysis.chain.length - 1];
         if (spec.type !== 'loss' && spec.type !== 'input' && lastNode.type === 'loss' && analysis.chain.length >= 2) {
           const prevNode = analysis.chain[analysis.chain.length - 2];
@@ -237,11 +418,10 @@
           y = prevNode.y;
           const node = createNodeFromSpec(spec, x, y);
           state.graph.nodes.push(node);
-          // Rewire prev -> new -> loss
           state.graph.edges = state.graph.edges.filter((e) => !(e.from === prevNode.id && e.to === lastNode.id));
           state.graph.edges.push({ id: nextId('e'), from: prevNode.id, to: node.id });
           state.graph.edges.push({ id: nextId('e'), from: node.id, to: lastNode.id });
-          lastNode.x += 220;
+          lastNode.x += 250;
           state.selectedNodeId = node.id;
           onTopologyChanged();
           graphUI.autoLayout(state);
@@ -250,7 +430,7 @@
 
         if (spec.type !== 'input' && lastNode.type !== 'loss') {
           attachAfter = lastNode;
-          x = lastNode.x + 260;
+          x = lastNode.x + 280;
           y = lastNode.y;
         } else {
           x = lastNode.x + 60;
@@ -276,137 +456,40 @@
       const outDim = state.analysis ? state.analysis.outputDim : 1;
 
       if (!state.samples || state.samples.length === 0) {
-        state.samples = [{ x: new Array(inDim).fill(0.5), y: new Array(outDim).fill(0.5) }];
+        state.samples = [{ x: new Array(inDim).fill(0.5), d: new Array(outDim).fill(0.5) }];
       }
 
       for (const s of state.samples) {
+        if (!Array.isArray(s.d)) s.d = Array.isArray(s.y) ? s.y.slice() : [];
         while (s.x.length < inDim) s.x.push(0);
         if (s.x.length > inDim) s.x.length = inDim;
 
-        while (s.y.length < outDim) s.y.push(0);
-        if (s.y.length > outDim) s.y.length = outDim;
+        while (s.d.length < outDim) s.d.push(0);
+        if (s.d.length > outDim) s.d.length = outDim;
       }
 
       state.inspectedSampleIdx = clamp(state.inspectedSampleIdx, 0, state.samples.length - 1);
     }
 
-    // ==================== CORE SIMULATION ACTIONS ====================
-    function onTopologyChanged() {
-      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
-      syncSamplesToDimensions();
-      NNLab.Engine.clearRuntime(state.graph);
-      state.pipelineStage = 'idle';
-      state.lastForward = null;
-      state.lossHistory = [];
-      state.epoch = 0;
-
-      // Immediately run an initial forward pass so neurons and plots show live values
-      if (state.analysis.validForward) {
-        state.lastForward = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
-        state.pipelineStage = 'forwarded';
-      }
-
-      graphUI.rebuild(state);
-      renderDataTable();
-      renderInspector();
-      updateTopbarAndStatus();
-      visualizer.render(state);
-      visualizer.renderLossChart(state.lossHistory);
-    }
-
-    function runForwardOnly() {
-      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
-      if (!state.analysis.validForward) {
-        updateTopbarAndStatus();
-        return false;
-      }
-      // Clear stale gradients when starting a fresh forward pass
-      for (const n of state.graph.nodes) {
-        if (n.type === 'dense') {
-          n.gradW = null;
-          n.gradB = null;
+    function recordLossPoint(epoch, loss) {
+      if (!Number.isFinite(loss)) return;
+      state.lossHistory.push({ epoch, loss });
+      if (state.lossHistory.length > 360) {
+        let minIdx = 0;
+        for (let i = 1; i < state.lossHistory.length; i++) {
+          if (state.lossHistory[i].loss < state.lossHistory[minIdx].loss) minIdx = i;
+        }
+        if (minIdx === 0) {
+          state.lossHistory.splice(1, 1);
+        } else {
+          state.lossHistory.shift();
         }
       }
-      state.lastForward = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
-      state.pipelineStage = 'forwarded';
-      graphUI.refreshValues(state);
-      updateDataTablePredictions();
-      renderInspector();
-      updateTopbarAndStatus();
-      visualizer.render(state);
-      return true;
     }
 
-    function runBackwardOnly() {
-      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
-      if (!state.analysis.lossNode) {
-        updateTopbarAndStatus();
-        return false;
-      }
-      if (!state.lastForward || state.pipelineStage === 'idle' || state.pipelineStage === 'updated') {
-        state.lastForward = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
-      }
-      NNLab.Engine.backward(state.graph, state.samples, state.lastForward);
-      state.pipelineStage = 'backwarded';
-      graphUI.refreshValues(state);
-      renderInspector();
-      updateTopbarAndStatus();
-      return true;
-    }
-
-    function runUpdateOnly() {
-      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
-      if (!state.analysis.validTrain) return false;
-      if (state.pipelineStage !== 'backwarded') {
-        if (!runBackwardOnly()) return false;
-      }
-      const lr = getLearningRate();
-      NNLab.Engine.updateWeights(state.graph, lr, state.analysis);
-      state.epoch += 1;
-
-      // Re-evaluate new loss & forward outputs right after weight update so metrics & curve are fresh
-      const freshFwd = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
-      state.lastForward = freshFwd;
-      if (freshFwd && Number.isFinite(freshFwd.batchLoss)) {
-        state.lossHistory.push(freshFwd.batchLoss);
-        if (state.lossHistory.length > 350) state.lossHistory.shift();
-      }
-      state.pipelineStage = 'updated';
-
-      graphUI.refreshValues(state);
-      updateDataTablePredictions();
-      renderInspector();
-      updateTopbarAndStatus();
-      visualizer.render(state);
-      visualizer.renderLossChart(state.lossHistory);
-      return true;
-    }
-
-    function runFullTrainStep(skipHeavyUi) {
-      if (!state.analysis || !state.analysis.validTrain) return false;
-      const lr = getLearningRate();
-      const fwd = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
-      if (!fwd) return false;
-      NNLab.Engine.backward(state.graph, state.samples, fwd);
-      NNLab.Engine.updateWeights(state.graph, lr, state.analysis);
-      const afterFwd = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
-      state.lastForward = afterFwd;
-      state.epoch += 1;
-      state.pipelineStage = 'updated';
-      if (afterFwd && Number.isFinite(afterFwd.batchLoss)) {
-        state.lossHistory.push(afterFwd.batchLoss);
-        if (state.lossHistory.length > 350) state.lossHistory.shift();
-      }
-
-      if (!skipHeavyUi) {
-        graphUI.refreshValues(state);
-        updateDataTablePredictions();
-        refreshInspectorNumbers();
-        updateTopbarAndStatus();
-        visualizer.render(state);
-        visualizer.renderLossChart(state.lossHistory);
-      }
-      return true;
+    function computeAllPredictions(analysis) {
+      if (!analysis || !analysis.validForward) return null;
+      return state.samples.map((s) => NNLab.Engine.predictPoint(analysis, s.x));
     }
 
     function getLearningRate() {
@@ -414,61 +497,218 @@
       return Number.isFinite(v) && v > 0 ? v : 0.1;
     }
 
-    function startAutoTrain() {
-      if (state.isAutoTraining) return;
-      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
-      if (!state.analysis.validTrain) return;
-      state.isAutoTraining = true;
-      btnAutoTrain.textContent = '⏸ 暂停训练';
-      btnAutoTrain.classList.add('is-running');
-
-      function tick() {
-        if (!state.isAutoTraining) return;
-        const stepsPerFrame = 3;
-        for (let k = 0; k < stepsPerFrame; k++) {
-          runFullTrainStep(k < stepsPerFrame - 1);
+    function clearDenseGrads() {
+      for (const n of state.graph.nodes) {
+        if (n.type === 'dense') {
+          n.gradW = null;
+          n.gradB = null;
         }
-        state.rafId = requestAnimationFrame(tick);
       }
-      state.rafId = requestAnimationFrame(tick);
     }
 
-    function stopAutoTrain() {
-      if (!state.isAutoTraining) return;
-      state.isAutoTraining = false;
-      if (state.rafId !== null) {
-        cancelAnimationFrame(state.rafId);
-        state.rafId = null;
+    // ==================== CORE SIMULATION ACTIONS (GD / BATCH) ====================
+    function onTopologyChanged() {
+      stopAutoTrain(false);
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      syncSamplesToDimensions();
+      NNLab.Engine.clearRuntime(state.graph);
+      state.activeScope = { mode: 'batch', sampleIdx: state.inspectedSampleIdx };
+      state.activeActionKey = null;
+      state.pipelineStage = 'idle';
+      state.lastForward = null;
+      state.allPreds = null;
+      state.lossHistory = [];
+      state.epoch = 0;
+
+      if (state.analysis.validForward) {
+        state.lastForward = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
+        state.allPreds = state.lastForward ? state.lastForward.predictions : null;
+        state.pipelineStage = 'forwarded';
       }
-      btnAutoTrain.textContent = '▶ 自动训练';
-      btnAutoTrain.classList.remove('is-running');
+
+      graphUI.rebuild(state);
+      renderDataTable();
       renderInspector();
+      updateControlsState();
+      visualizer.render(state);
+      visualizer.renderLossChart(state.lossHistory);
+      scheduleAutoSave();
     }
 
-    function updateTopbarAndStatus() {
+    function runBatchForward(fromUserClick) {
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      if (!state.analysis.validForward) {
+        updateControlsState();
+        return false;
+      }
+      clearDenseGrads();
+      state.activeScope = { mode: 'batch', sampleIdx: state.inspectedSampleIdx };
+      if (fromUserClick) state.activeActionKey = 'batch:fwd';
+      state.lastForward = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
+      state.allPreds = state.lastForward ? state.lastForward.predictions : null;
+      state.pipelineStage = 'forwarded';
+
+      graphUI.refreshValues(state);
+      updateDataTablePredictions();
+      renderInspector();
+      updateControlsState();
+      visualizer.render(state);
+      scheduleAutoSave();
+      return true;
+    }
+
+    function runBatchBackward(fromUserClick) {
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      if (!state.analysis.lossNode) {
+        updateControlsState();
+        return false;
+      }
+      const needFreshFwd =
+        !state.lastForward ||
+        state.activeScope.mode !== 'batch' ||
+        state.pipelineStage === 'idle' ||
+        state.pipelineStage === 'updated';
+
+      if (needFreshFwd) {
+        state.activeScope = { mode: 'batch', sampleIdx: state.inspectedSampleIdx };
+        state.lastForward = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
+        state.allPreds = state.lastForward ? state.lastForward.predictions : null;
+      }
+
+      NNLab.Engine.backward(state.graph, state.samples, state.lastForward);
+      state.pipelineStage = 'backwarded';
+      if (fromUserClick) state.activeActionKey = 'batch:bwd';
+      graphUI.refreshValues(state);
+      renderInspector();
+      updateControlsState();
+      return true;
+    }
+
+    function runBatchUpdate(fromUserClick) {
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      if (!state.analysis.validTrain) return false;
+      if (state.pipelineStage !== 'backwarded' || state.activeScope.mode !== 'batch') {
+        if (!runBatchBackward(false)) return false;
+      }
+      const alpha = getLearningRate();
+      NNLab.Engine.updateWeights(state.graph, alpha, state.analysis);
+      state.epoch += 1;
+
+      const freshFwd = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
+      state.lastForward = freshFwd;
+      state.allPreds = freshFwd ? freshFwd.predictions : null;
+      if (freshFwd && Number.isFinite(freshFwd.batchLoss)) {
+        recordLossPoint(state.epoch, freshFwd.batchLoss);
+      }
+      state.pipelineStage = 'updated';
+      if (fromUserClick) state.activeActionKey = 'batch:upd';
+
+      graphUI.refreshValues(state);
+      updateDataTablePredictions();
+      renderInspector();
+      updateControlsState();
+      visualizer.render(state);
+      visualizer.renderLossChart(state.lossHistory);
+      scheduleAutoSave();
+      return true;
+    }
+
+    // ==================== SINGLE-SAMPLE SGD STEP CONTROLS ====================
+    function runSgdForward(sampleIdx) {
+      stopAutoTrain(false);
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      const sample = state.samples[sampleIdx];
+      if (!state.analysis.validForward || !sample) return false;
+
+      clearDenseGrads();
+      state.inspectedSampleIdx = sampleIdx;
+      state.activeScope = { mode: 'sgd', sampleIdx };
+      state.activeActionKey = `sgd:${sampleIdx}:fwd`;
+      state.lastForward = NNLab.Engine.forward(state.graph, [sample], state.analysis);
+      state.allPreds = computeAllPredictions(state.analysis);
+      state.pipelineStage = 'forwarded';
+
+      graphUI.refreshValues(state);
+      renderDataTable();
+      renderInspector();
+      updateControlsState();
+      visualizer.render(state);
+      return true;
+    }
+
+    function runSgdBackward(sampleIdx, fromUserClick) {
+      if (fromUserClick !== false) stopAutoTrain(false);
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      const sample = state.samples[sampleIdx];
+      if (!state.analysis.lossNode || !sample) return false;
+
+      const needFreshFwd =
+        !state.lastForward ||
+        state.activeScope.mode !== 'sgd' ||
+        state.activeScope.sampleIdx !== sampleIdx ||
+        state.pipelineStage === 'idle' ||
+        state.pipelineStage === 'updated';
+
+      state.inspectedSampleIdx = sampleIdx;
+      state.activeScope = { mode: 'sgd', sampleIdx };
+      if (needFreshFwd) {
+        state.lastForward = NNLab.Engine.forward(state.graph, [sample], state.analysis);
+        state.allPreds = computeAllPredictions(state.analysis);
+      }
+
+      NNLab.Engine.backward(state.graph, [sample], state.lastForward);
+      state.pipelineStage = 'backwarded';
+      if (fromUserClick !== false) state.activeActionKey = `sgd:${sampleIdx}:bwd`;
+
+      graphUI.refreshValues(state);
+      renderDataTable();
+      renderInspector();
+      updateControlsState();
+      return true;
+    }
+
+    function runSgdUpdate(sampleIdx) {
+      stopAutoTrain(false);
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      const sample = state.samples[sampleIdx];
+      if (!state.analysis.validTrain || !sample) return false;
+
+      if (
+        state.pipelineStage !== 'backwarded' ||
+        state.activeScope.mode !== 'sgd' ||
+        state.activeScope.sampleIdx !== sampleIdx
+      ) {
+        if (!runSgdBackward(sampleIdx, false)) return false;
+      }
+
+      const alpha = getLearningRate();
+      NNLab.Engine.updateWeights(state.graph, alpha, state.analysis);
+      state.epoch += 1;
+
+      const batchCheck = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
+      state.allPreds = batchCheck ? batchCheck.predictions : null;
+      if (batchCheck && Number.isFinite(batchCheck.batchLoss)) {
+        recordLossPoint(state.epoch, batchCheck.batchLoss);
+      }
+
+      state.inspectedSampleIdx = sampleIdx;
+      state.activeScope = { mode: 'sgd', sampleIdx };
+      state.activeActionKey = `sgd:${sampleIdx}:upd`;
+      state.lastForward = NNLab.Engine.forward(state.graph, [sample], state.analysis);
+      state.pipelineStage = 'updated';
+
+      graphUI.refreshValues(state);
+      renderDataTable();
+      renderInspector();
+      updateControlsState();
+      visualizer.render(state);
+      visualizer.renderLossChart(state.lossHistory);
+      scheduleAutoSave();
+      return true;
+    }
+
+    function updateControlsState() {
       const info = state.analysis;
-      statEpoch.textContent = String(state.epoch);
-      if (state.lastForward && Number.isFinite(state.lastForward.batchLoss)) {
-        statLoss.textContent = state.lastForward.batchLoss.toFixed(4);
-      } else {
-        statLoss.textContent = '—';
-      }
-
-      if (info) {
-        networkStatusBadge.textContent = info.statusText;
-        networkStatusBadge.className = `status-badge status-${info.statusLevel}`;
-      }
-
-      const stageTextMap = {
-        idle: '等待前向传播',
-        forwarded: '① 已完成前向传播 · 可点击「反向传播」计算梯度',
-        backwarded: '② 已完成反向传播 · 可点击「更新权重」下降梯度',
-        updated: '③ 已更新权重与偏置 · 曲面/曲线已实时刷新'
-      };
-      pipelineStageBadge.textContent = state.isAutoTraining
-        ? '自动梯度下降训练中…'
-        : stageTextMap[state.pipelineStage] || '';
-
       const canFwd = Boolean(info && info.validForward);
       const canBwd = Boolean(info && info.lossNode && info.validForward);
       const canTrain = Boolean(info && info.validTrain);
@@ -476,33 +716,120 @@
       btnForward.disabled = !canFwd;
       btnBackward.disabled = !canBwd;
       btnUpdate.disabled = !canTrain;
-      btnTrainStep.disabled = !canTrain;
       btnAutoTrain.disabled = !canTrain;
+      if (!canTrain && isAutoTraining) {
+        stopAutoTrain(true);
+      }
 
-      btnForward.classList.toggle('is-active', state.pipelineStage === 'forwarded');
-      btnForward.classList.toggle('is-done', state.pipelineStage === 'backwarded' || state.pipelineStage === 'updated');
-      btnBackward.classList.toggle('is-grad-ready', state.pipelineStage === 'backwarded');
-      btnUpdate.classList.toggle('is-active', state.pipelineStage === 'backwarded');
-      btnUpdate.classList.toggle('is-done', state.pipelineStage === 'updated');
+      btnForward.classList.toggle('is-lit', state.activeActionKey === 'batch:fwd');
+      btnBackward.classList.toggle('is-lit', state.activeActionKey === 'batch:bwd');
+      btnUpdate.classList.toggle('is-lit', state.activeActionKey === 'batch:upd');
+
+      dataTable.querySelectorAll('.btn-row-step').forEach((btn) => {
+        btn.classList.toggle('is-lit', btn.dataset.actionKey === state.activeActionKey);
+      });
     }
 
-    // ==================== DATA TABLE ====================
+    // ==================== ADD SAMPLE HELPER ====================
+    function addOneSample() {
+      const inDim = state.analysis ? state.analysis.inputDim : 1;
+      const outDim = state.analysis ? state.analysis.outputDim : 1;
+      const last = state.samples[state.samples.length - 1];
+      const newX = last
+        ? last.x.map((v) => Math.round((v + (Math.random() - 0.5) * 0.6) * 100) / 100)
+        : new Array(inDim).fill(0);
+      const newD = last ? last.d.slice() : new Array(outDim).fill(0);
+      state.samples.push({ x: newX, d: newD });
+      state.inspectedSampleIdx = state.samples.length - 1;
+      runBatchForward();
+      renderDataTable();
+    }
+
+    // ==================== DATA TABLE & ROW DRAG REORDER ====================
+    function clearRowDropClasses() {
+      dataTable.querySelectorAll('tbody tr').forEach((tr) => {
+        tr.classList.remove('drop-before', 'drop-after', 'is-dragging-row');
+      });
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      if (!rowDrag) return;
+      const rows = Array.from(dataTable.querySelectorAll('tbody tr'));
+      rows.forEach((tr) => tr.classList.remove('drop-before', 'drop-after'));
+
+      let targetIdx = rowDrag.fromIdx;
+      let placeAfter = false;
+
+      for (let i = 0; i < rows.length; i++) {
+        const rect = rows[i].getBoundingClientRect();
+        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          targetIdx = i;
+          placeAfter = e.clientY > rect.top + rect.height * 0.5;
+          break;
+        }
+        if (i === 0 && e.clientY < rect.top) {
+          targetIdx = 0;
+          placeAfter = false;
+          break;
+        }
+        if (i === rows.length - 1 && e.clientY > rect.bottom) {
+          targetIdx = rows.length - 1;
+          placeAfter = true;
+        }
+      }
+
+      rowDrag.targetIdx = targetIdx;
+      rowDrag.placeAfter = placeAfter;
+      if (rows[targetIdx]) {
+        rows[targetIdx].classList.add(placeAfter ? 'drop-after' : 'drop-before');
+      }
+    });
+
+    function finishRowDrag() {
+      if (!rowDrag) return;
+      const { fromIdx, targetIdx, placeAfter } = rowDrag;
+      rowDrag = null;
+      clearRowDropClasses();
+
+      let insertIdx = targetIdx + (placeAfter ? 1 : 0);
+      if (insertIdx > fromIdx) insertIdx -= 1;
+      insertIdx = clamp(insertIdx, 0, state.samples.length - 1);
+
+      if (insertIdx !== fromIdx) {
+        const inspectedObj = state.samples[state.inspectedSampleIdx];
+        const [moved] = state.samples.splice(fromIdx, 1);
+        state.samples.splice(insertIdx, 0, moved);
+        state.inspectedSampleIdx = Math.max(0, state.samples.indexOf(inspectedObj));
+        runBatchForward();
+        renderDataTable();
+      }
+    }
+
+    window.addEventListener('pointerup', finishRowDrag);
+    window.addEventListener('pointercancel', finishRowDrag);
+
     function renderDataTable() {
       const inDim = state.analysis ? state.analysis.inputDim : 1;
       const outDim = state.analysis ? state.analysis.outputDim : 1;
-      dataSummary.textContent = `${state.samples.length} 条样本 (${inDim}D → ${outDim}D)`;
+      const canFwd = Boolean(state.analysis && state.analysis.validForward);
+      const canBwd = Boolean(state.analysis && state.analysis.lossNode && state.analysis.validForward);
+      const canTrain = Boolean(state.analysis && state.analysis.validTrain);
+
+      dataCountVal.textContent = String(state.samples.length);
+      dataDimMapVal.textContent = `${inDim}→${outDim}`;
 
       const thead = dataTable.querySelector('thead');
       const tbody = dataTable.querySelector('tbody');
 
-      let headHtml = '<tr><th>#</th>';
-      for (let i = 0; i < inDim; i++) headHtml += `<th class="col-x">x${i + 1}</th>`;
-      for (let k = 0; k < outDim; k++) headHtml += `<th class="col-y">y${k + 1}</th>`;
-      headHtml += '<th class="col-pred">ŷ</th><th></th></tr>';
+      let headHtml = '<tr><th>p</th>';
+      for (let i = 0; i < inDim; i++) headHtml += `<th class="col-x">${inDim === 1 ? 'x' : `x${i + 1}`}</th>`;
+      for (let k = 0; k < outDim; k++) headHtml += `<th class="col-y">${outDim === 1 ? 'd' : `d${k + 1}`}</th>`;
+      for (let k = 0; k < outDim; k++) headHtml += `<th class="col-pred">${outDim === 1 ? 'y' : `y${k + 1}`}</th>`;
+      headHtml += '<th></th></tr>';
       thead.innerHTML = headHtml;
 
       tbody.innerHTML = '';
-      const preds = state.lastForward ? state.lastForward.predictions : null;
+      const preds = state.allPreds;
 
       state.samples.forEach((sample, rowIdx) => {
         const tr = document.createElement('tr');
@@ -510,18 +837,31 @@
 
         tr.addEventListener('click', () => {
           state.inspectedSampleIdx = rowIdx;
+          if (state.activeScope.mode === 'sgd' && state.activeScope.sampleIdx !== rowIdx) {
+            runBatchForward();
+          }
           tbody.querySelectorAll('tr').forEach((r, i) => r.classList.toggle('is-inspected', i === rowIdx));
           graphUI.refreshValues(state);
           visualizer.render(state);
           renderInspector();
+          scheduleAutoSave();
         });
 
+        // Draggable index handle
         const tdIdx = document.createElement('td');
         tdIdx.className = 'data-idx';
         tdIdx.textContent = String(rowIdx + 1);
+        tdIdx.title = '按住上下拖动可调整顺序';
+        tdIdx.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || state.samples.length <= 1) return;
+          e.preventDefault();
+          e.stopPropagation();
+          rowDrag = { fromIdx: rowIdx, targetIdx: rowIdx, placeAfter: false };
+          tr.classList.add('is-dragging-row');
+        });
         tr.appendChild(tdIdx);
 
-        // Input cells
+        // Input x cells
         for (let i = 0; i < inDim; i++) {
           const td = document.createElement('td');
           const inp = document.createElement('input');
@@ -533,42 +873,92 @@
           inp.addEventListener('change', () => {
             const val = parseFloat(inp.value);
             sample.x[i] = Number.isFinite(val) ? val : 0;
-            stopAutoTrain();
-            runForwardOnly();
+            runBatchForward();
           });
           td.appendChild(inp);
           tr.appendChild(td);
         }
 
-        // Target cells
+        // Desired output d cells
         for (let k = 0; k < outDim; k++) {
           const td = document.createElement('td');
           const inp = document.createElement('input');
           inp.type = 'number';
           inp.step = '0.1';
           inp.className = 'data-input';
-          inp.value = String(sample.y[k]);
+          inp.value = String(sample.d[k]);
           inp.addEventListener('click', (e) => e.stopPropagation());
           inp.addEventListener('change', () => {
             const val = parseFloat(inp.value);
-            sample.y[k] = Number.isFinite(val) ? val : 0;
-            stopAutoTrain();
-            runForwardOnly();
+            sample.d[k] = Number.isFinite(val) ? val : 0;
+            runBatchForward();
           });
           td.appendChild(inp);
           tr.appendChild(td);
         }
 
-        // Live prediction cell
-        const tdPred = document.createElement('td');
-        tdPred.className = 'data-pred';
-        tdPred.dataset.predRow = String(rowIdx);
+        // Live network output y1, y2, ... cells
         const pVec = preds && preds[rowIdx] ? preds[rowIdx] : null;
-        tdPred.textContent = pVec ? pVec.map((v) => v.toFixed(2)).join(',') : '—';
-        tr.appendChild(tdPred);
+        for (let k = 0; k < outDim; k++) {
+          const tdPred = document.createElement('td');
+          tdPred.className = 'data-pred';
+          tdPred.dataset.predRow = String(rowIdx);
+          tdPred.dataset.predCol = String(k);
+          tdPred.textContent = pVec && Number.isFinite(pVec[k]) ? pVec[k].toFixed(2) : '—';
+          tr.appendChild(tdPred);
+        }
 
-        // Delete row button
-        const tdDel = document.createElement('td');
+        // Operations cell: [前向][反向][更新] (only when SGD checked) + Delete
+        const tdOps = document.createElement('td');
+        const opsWrap = document.createElement('div');
+        opsWrap.className = 'row-ops';
+
+        if (state.sgdMode) {
+          const fwdKey = `sgd:${rowIdx}:fwd`;
+          const bwdKey = `sgd:${rowIdx}:bwd`;
+          const updKey = `sgd:${rowIdx}:upd`;
+
+          const bFwd = document.createElement('button');
+          bFwd.type = 'button';
+          bFwd.className = 'btn-row-step step-fwd';
+          bFwd.dataset.actionKey = fwdKey;
+          bFwd.textContent = '前向';
+          bFwd.disabled = !canFwd;
+          if (state.activeActionKey === fwdKey) bFwd.classList.add('is-lit');
+          bFwd.addEventListener('click', (e) => {
+            e.stopPropagation();
+            runSgdForward(rowIdx);
+          });
+
+          const bBwd = document.createElement('button');
+          bBwd.type = 'button';
+          bBwd.className = 'btn-row-step step-bwd';
+          bBwd.dataset.actionKey = bwdKey;
+          bBwd.textContent = '反向';
+          bBwd.disabled = !canBwd;
+          if (state.activeActionKey === bwdKey) bBwd.classList.add('is-lit');
+          bBwd.addEventListener('click', (e) => {
+            e.stopPropagation();
+            runSgdBackward(rowIdx, true);
+          });
+
+          const bUpd = document.createElement('button');
+          bUpd.type = 'button';
+          bUpd.className = 'btn-row-step step-upd';
+          bUpd.dataset.actionKey = updKey;
+          bUpd.textContent = '更新';
+          bUpd.disabled = !canTrain;
+          if (state.activeActionKey === updKey) bUpd.classList.add('is-lit');
+          bUpd.addEventListener('click', (e) => {
+            e.stopPropagation();
+            runSgdUpdate(rowIdx);
+          });
+
+          opsWrap.appendChild(bFwd);
+          opsWrap.appendChild(bBwd);
+          opsWrap.appendChild(bUpd);
+        }
+
         const btnDel = document.createElement('button');
         btnDel.type = 'button';
         btnDel.className = 'btn-row-del';
@@ -577,77 +967,73 @@
         btnDel.addEventListener('click', (e) => {
           e.stopPropagation();
           if (state.samples.length <= 1) return;
-          stopAutoTrain();
           state.samples.splice(rowIdx, 1);
           state.inspectedSampleIdx = clamp(state.inspectedSampleIdx, 0, state.samples.length - 1);
-          runForwardOnly();
+          runBatchForward();
           renderDataTable();
         });
-        tdDel.appendChild(btnDel);
-        tr.appendChild(tdDel);
+
+        opsWrap.appendChild(btnDel);
+        tdOps.appendChild(opsWrap);
+        tr.appendChild(tdOps);
 
         tbody.appendChild(tr);
       });
     }
 
     function updateDataTablePredictions() {
-      const preds = state.lastForward ? state.lastForward.predictions : null;
+      const preds = state.allPreds;
       dataTable.querySelectorAll('td[data-pred-row]').forEach((td) => {
         const idx = parseInt(td.dataset.predRow, 10);
+        const col = parseInt(td.dataset.predCol, 10) || 0;
         const pVec = preds && preds[idx] ? preds[idx] : null;
-        td.textContent = pVec ? pVec.map((v) => v.toFixed(2)).join(',') : '—';
+        td.textContent = pVec && Number.isFinite(pVec[col]) ? pVec[col].toFixed(2) : '—';
       });
     }
 
-    // ==================== RIGHT MODULE INSPECTOR ====================
+    // ==================== RIGHT MODULE INSPECTOR (ALIGNED WITH LECTURE 1-4 NOTATION) ====================
     function renderInspector() {
       const node = state.graph.nodes.find((n) => n.id === state.selectedNodeId);
       if (!node) {
-        inspectorTitle.textContent = '模块检查器';
-        inspectorSubtitle.textContent = '点击画布中任意模块查看权重矩阵、公式与梯度';
+        inspectorTitle.textContent = '积木详解';
+        inspectorSubtitle.textContent = '点击画布中任意模块查看公式、权重与梯度';
         inspectorBody.innerHTML =
-          '<div class="inspector-note">提示：点击任意 <strong>全连接层 Dense</strong> 可直接实时查看并编辑完整的权重矩阵 W 与偏置 b。</div>';
+          '<div class="inspector-note">点击画布中的任意模块即可查看其公式、内部权重矩阵与梯度数值。</div>';
         return;
       }
 
       inspectorBody.innerHTML = '';
-      const sampleIdx = clamp(state.inspectedSampleIdx, 0, Math.max(0, state.samples.length - 1));
+      const isSgd = state.activeScope.mode === 'sgd';
+      const sampleIdx = isSgd
+        ? clamp(state.activeScope.sampleIdx || 0, 0, Math.max(0, state.samples.length - 1))
+        : clamp(state.inspectedSampleIdx, 0, Math.max(0, state.samples.length - 1));
       const rt = node.runtime;
+      const rtLen = rt && (rt.outputs || rt.inputs) ? (rt.outputs || rt.inputs).length : 0;
+      const rtIdx = rtLen > 0 ? clamp(isSgd ? 0 : sampleIdx, 0, rtLen - 1) : 0;
 
       if (node.type === 'input') {
-        inspectorTitle.textContent = '输入层 Input';
-        inspectorSubtitle.textContent = `维度: ${node.dim}D · 当前查看样本 #${sampleIdx + 1}`;
+        inspectorTitle.textContent = `积木详解：输入层 (n = ${node.dim})`;
+        inspectorSubtitle.textContent = `当前查看样本 p = ${sampleIdx + 1}`;
 
-        inspectorBody.innerHTML = `
-          <div class="formula-box">
-            <span class="formula-label">输入向量</span>
-            x = [x₁, …, x_${node.dim}]ᵀ ∈ ℝ^${node.dim}
-          </div>
-        `;
+        inspectorBody.appendChild(
+          createFormulaBox('公式', [
+            {
+              tex: `\\mathbf{x}_p = (x_1, \\dots, x_{${node.dim}})^\\top \\in \\mathbb{R}^{${node.dim}}`,
+              fallback: `<b>x</b>ₚ = (x₁, …, x${toSub(node.dim)})ᵀ ∈ ℝ${toSup(node.dim)}`
+            },
+            {
+              tex: `X = (\\mathbf{x}_1, \\dots, \\mathbf{x}_P)^\\top \\in \\mathbb{R}^{P \\times ${node.dim}}`,
+              fallback: `X = (<b>x</b>₁, …, <b>x</b>ₚ)ᵀ ∈ ℝ${toSup(`P×${node.dim}`)}`
+            }
+          ])
+        );
 
-        const row = document.createElement('div');
-        row.className = 'inspector-row';
-        row.innerHTML = `<label for="inspInputDim">输入维度 (1–6)</label>`;
-        const inp = document.createElement('input');
-        inp.id = 'inspInputDim';
-        inp.type = 'number';
-        inp.min = '1';
-        inp.max = '6';
-        inp.value = String(node.dim);
-        inp.addEventListener('change', () => {
-          stopAutoTrain();
-          node.dim = clamp(parseInt(inp.value, 10) || 1, 1, 6);
-          onTopologyChanged();
-        });
-        row.appendChild(inp);
-        inspectorBody.appendChild(row);
-
-        const curX = rt && rt.outputs ? rt.outputs[sampleIdx] : state.samples[sampleIdx]?.x;
-        const curG = rt && rt.gradIn ? rt.gradIn[sampleIdx] : null;
+        const curX = rt && rt.outputs ? rt.outputs[rtIdx] : state.samples[sampleIdx]?.x;
+        const curG = rt && rt.gradIn ? rt.gradIn[rtIdx] : null;
         if (curX) {
           const block = document.createElement('div');
           block.className = 'matrix-block';
-          let html = `<h3>当前样本输入值</h3><div class="matrix-table-wrap"><table class="matrix-table"><thead><tr><th>维度</th><th>xᵢ</th><th>∂L/∂xᵢ</th></tr></thead><tbody>`;
+          let html = `<h3>当前样本输入 (p = ${sampleIdx + 1})</h3><div class="matrix-table-wrap"><table class="matrix-table"><thead><tr><th>i</th><th>xᵢ</th><th>∇xᵢ J</th></tr></thead><tbody>`;
           for (let i = 0; i < curX.length; i++) {
             html += `<tr><td>x${i + 1}</td><td>${fmt(curX[i], 4)}</td><td style="color:#fbbf24">${curG ? fmtSigned(curG[i], 4) : '—'}</td></tr>`;
           }
@@ -656,65 +1042,46 @@
           inspectorBody.appendChild(block);
         }
       } else if (node.type === 'dense') {
-        inspectorTitle.textContent = `全连接层 Dense (${node.inDim} → ${node.outDim})`;
-        inspectorSubtitle.textContent = `实时权重矩阵 W(${node.outDim}×${node.inDim}) 与偏置 b(${node.outDim})`;
+        inspectorTitle.textContent = `积木详解：全连接层 (n=${node.inDim}→K=${node.outDim})`;
+        inspectorSubtitle.textContent = `权重矩阵 W ∈ ℝ${toSup(`${node.inDim}×${node.outDim}`)} 与偏置 b ∈ ℝ${toSup(node.outDim)}`;
 
-        const formula = document.createElement('div');
-        formula.className = 'formula-box';
-        formula.innerHTML = `
-          <span class="formula-label">前向与反向公式</span>
-          zⱼ = Σᵢ Wⱼᵢ · xᵢ + bⱼ<br>
-          ∂L/∂Wⱼᵢ = (1/N) Σₙ (∂L/∂zⱼ) · xᵢ
-        `;
-        inspectorBody.appendChild(formula);
+        const denseFormulas = isSgd
+          ? [
+              {
+                tex: '\\mathbf{u}_p = W^\\top \\mathbf{x}_p + \\mathbf{b}, \\quad W = (\\mathbf{w}_1 \\cdots \\mathbf{w}_K) \\in \\mathbb{R}^{n \\times K}',
+                fallback: '<b>u</b>ₚ = Wᵀ <b>x</b>ₚ + <b>b</b>,  W = (<b>w</b>₁ … <b>w</b>ₖ) ∈ ℝⁿˣᴷ'
+              },
+              {
+                tex: '\\nabla_W J_p = \\mathbf{x}_p (\\nabla_{\\mathbf{u}_p} J_p)^\\top, \\quad \\nabla_{\\mathbf{b}} J_p = \\nabla_{\\mathbf{u}_p} J_p',
+                fallback: '∇w Jₚ = <b>x</b>ₚ (∇ᵤ Jₚ)ᵀ,  ∇b Jₚ = ∇ᵤ Jₚ'
+              },
+              {
+                tex: '\\nabla_{\\mathbf{x}_p} J_p = W \\nabla_{\\mathbf{u}_p} J_p, \\quad \\Delta W = -\\alpha \\nabla_W J_p',
+                fallback: '∇ₓ Jₚ = W ∇ᵤ Jₚ,  ΔW = −α ∇w Jₚ'
+              }
+            ]
+          : [
+              {
+                tex: '\\mathbf{u}_p = W^\\top \\mathbf{x}_p + \\mathbf{b}, \\quad U = XW + B \\in \\mathbb{R}^{P \\times K}',
+                fallback: '<b>u</b>ₚ = Wᵀ <b>x</b>ₚ + <b>b</b>,  U = XW + B ∈ ℝᴾˣᴷ'
+              },
+              {
+                tex: '\\nabla_W J = \\sum_{p=1}^{P} \\mathbf{x}_p (\\nabla_{\\mathbf{u}_p} J_p)^\\top = X^\\top \\nabla_U J, \\quad \\nabla_{\\mathbf{b}} J = \\sum_{p=1}^{P} \\nabla_{\\mathbf{u}_p} J_p',
+                fallback: '∇w J = Σ <b>x</b>ₚ (∇ᵤ Jₚ)ᵀ = Xᵀ ∇ᴜ J,  ∇b J = Σ ∇ᵤ Jₚ'
+              },
+              {
+                tex: '\\nabla_{\\mathbf{x}_p} J_p = W \\nabla_{\\mathbf{u}_p} J_p, \\quad \\Delta W = -\\alpha \\nabla_W J',
+                fallback: '∇ₓ Jₚ = W ∇ᵤ Jₚ,  ΔW = −α ∇w J'
+              }
+            ];
 
-        const ctrlRow = document.createElement('div');
-        ctrlRow.className = 'inspector-row';
-        ctrlRow.innerHTML = `<label for="inspDenseOut">输出神经元数量 (1–8)</label>`;
-        const rightGroup = document.createElement('div');
-        rightGroup.style.display = 'flex';
-        rightGroup.style.gap = '6px';
+        inspectorBody.appendChild(createFormulaBox('公式', denseFormulas));
 
-        const inpOut = document.createElement('input');
-        inpOut.id = 'inspDenseOut';
-        inpOut.type = 'number';
-        inpOut.min = '1';
-        inpOut.max = '8';
-        inpOut.style.width = '56px';
-        inpOut.value = String(node.outDim);
-        inpOut.addEventListener('change', () => {
-          stopAutoTrain();
-          const v = clamp(parseInt(inpOut.value, 10) || 1, 1, 8);
-          NNLab.Engine.resizeDenseParams(node, node.inDim, v);
-          onTopologyChanged();
-        });
-
-        const btnRand = document.createElement('button');
-        btnRand.type = 'button';
-        btnRand.className = 'btn-mini';
-        btnRand.textContent = '随机此层';
-        btnRand.addEventListener('click', () => {
-          stopAutoTrain();
-          const p = NNLab.Engine.createDenseParams(node.inDim, node.outDim);
-          node.weights = p.weights;
-          node.biases = p.biases;
-          node.gradW = null;
-          node.gradB = null;
-          node.deltaW = null;
-          node.deltaB = null;
-          runForwardOnly();
-        });
-
-        rightGroup.appendChild(inpOut);
-        rightGroup.appendChild(btnRand);
-        ctrlRow.appendChild(rightGroup);
-        inspectorBody.appendChild(ctrlRow);
-
-        // Live editable Weight Matrix + Bias Table
+        // Weight matrix table oriented as W in R^{n x K} (rows = x_1..x_n + bottom row 1 for b^T, cols = u_1..u_K)
         const block = document.createElement('div');
         block.className = 'matrix-block';
         const headerH3 = document.createElement('h3');
-        headerH3.innerHTML = `<span>权重矩阵 W 与偏置 b（可直接编辑）</span><span class="subtle-text">黄字: 梯度 · 绿字: Δw</span>`;
+        headerH3.innerHTML = `<span>数值详表</span>`;
         block.appendChild(headerH3);
 
         const wrap = document.createElement('div');
@@ -722,23 +1089,23 @@
         const table = document.createElement('table');
         table.className = 'matrix-table';
 
-        let headHtml = '<thead><tr><th>输出\\输入</th>';
-        for (let i = 0; i < node.inDim; i++) headHtml += `<th>in ${i + 1}</th>`;
-        headHtml += '<th>偏置 b</th></tr></thead>';
+        let headHtml = '<thead><tr><th>输入\\节点</th>';
+        for (let k = 0; k < node.outDim; k++) headHtml += `<th>u${k + 1} (<b>w</b>${k + 1})</th>`;
+        headHtml += '</tr></thead>';
         table.innerHTML = headHtml;
 
         const tbody = document.createElement('tbody');
-        for (let j = 0; j < node.outDim; j++) {
+        for (let i = 0; i < node.inDim; i++) {
           const tr = document.createElement('tr');
           const th = document.createElement('th');
-          th.textContent = `out ${j + 1}`;
+          th.textContent = `x${i + 1}`;
           tr.appendChild(th);
 
-          for (let i = 0; i < node.inDim; i++) {
+          for (let k = 0; k < node.outDim; k++) {
             const td = document.createElement('td');
-            const w = node.weights[j][i];
-            const gw = node.gradW && node.gradW[j] ? node.gradW[j][i] : null;
-            const dw = node.deltaW && node.deltaW[j] ? node.deltaW[j][i] : null;
+            const w = node.weights[i][k];
+            const gw = node.gradW && node.gradW[i] ? node.gradW[i][k] : null;
+            const dw = node.deltaW && node.deltaW[i] ? node.deltaW[i][k] : null;
 
             const cell = document.createElement('div');
             cell.className = 'weight-cell';
@@ -747,40 +1114,48 @@
             wInp.type = 'number';
             wInp.step = '0.05';
             wInp.className = `weight-cell-input ${w >= 0 ? 'is-pos' : 'is-neg'}`;
-            wInp.dataset.wCell = `${j}_${i}`;
+            wInp.dataset.wCell = `${i}_${k}`;
             wInp.value = w.toFixed(3);
             wInp.addEventListener('change', () => {
               const nv = parseFloat(wInp.value);
               if (!Number.isFinite(nv)) return;
-              stopAutoTrain();
-              node.weights[j][i] = nv;
+              node.weights[i][k] = nv;
               wInp.classList.toggle('is-pos', nv >= 0);
               wInp.classList.toggle('is-neg', nv < 0);
-              runForwardOnly();
+              runBatchForward();
             });
             cell.appendChild(wInp);
 
             const gSpan = document.createElement('span');
             gSpan.className = 'weight-cell-grad';
-            gSpan.dataset.gCell = `${j}_${i}`;
+            gSpan.dataset.gCell = `${i}_${k}`;
             gSpan.textContent = gw !== null ? `∇${fmtSigned(gw, 3)}` : '';
             cell.appendChild(gSpan);
 
             const dSpan = document.createElement('span');
             dSpan.className = 'weight-cell-delta';
-            dSpan.dataset.dCell = `${j}_${i}`;
+            dSpan.dataset.dCell = `${i}_${k}`;
             dSpan.textContent = dw !== null ? `Δ${fmtSigned(dw, 3)}` : '';
             cell.appendChild(dSpan);
 
             td.appendChild(cell);
             tr.appendChild(td);
           }
+          tbody.appendChild(tr);
+        }
 
-          // Bias column
+        // Bottom row: constant "1" -> bias vector b^T
+        const trB = document.createElement('tr');
+        const thB = document.createElement('th');
+        thB.textContent = '1 (bᵀ)';
+        thB.style.color = '#fbbf24';
+        trB.appendChild(thB);
+
+        for (let k = 0; k < node.outDim; k++) {
           const tdB = document.createElement('td');
-          const b = node.biases[j];
-          const gb = node.gradB ? node.gradB[j] : null;
-          const db = node.deltaB ? node.deltaB[j] : null;
+          const b = node.biases[k];
+          const gb = node.gradB ? node.gradB[k] : null;
+          const db = node.deltaB ? node.deltaB[k] : null;
           const bCell = document.createElement('div');
           bCell.className = 'weight-cell';
 
@@ -788,35 +1163,34 @@
           bInp.type = 'number';
           bInp.step = '0.05';
           bInp.className = `weight-cell-input ${b >= 0 ? 'is-pos' : 'is-neg'}`;
-          bInp.dataset.bCell = String(j);
+          bInp.dataset.bCell = String(k);
           bInp.value = b.toFixed(3);
           bInp.addEventListener('change', () => {
             const nv = parseFloat(bInp.value);
             if (!Number.isFinite(nv)) return;
-            stopAutoTrain();
-            node.biases[j] = nv;
+            node.biases[k] = nv;
             bInp.classList.toggle('is-pos', nv >= 0);
             bInp.classList.toggle('is-neg', nv < 0);
-            runForwardOnly();
+            runBatchForward();
           });
           bCell.appendChild(bInp);
 
           const gbSpan = document.createElement('span');
           gbSpan.className = 'weight-cell-grad';
-          gbSpan.dataset.gbCell = String(j);
+          gbSpan.dataset.gbCell = String(k);
           gbSpan.textContent = gb !== null ? `∇${fmtSigned(gb, 3)}` : '';
           bCell.appendChild(gbSpan);
 
           const dbSpan = document.createElement('span');
           dbSpan.className = 'weight-cell-delta';
-          dbSpan.dataset.dbCell = String(j);
+          dbSpan.dataset.dbCell = String(k);
           dbSpan.textContent = db !== null ? `Δ${fmtSigned(db, 3)}` : '';
           bCell.appendChild(dbSpan);
 
           tdB.appendChild(bCell);
-          tr.appendChild(tdB);
-          tbody.appendChild(tr);
+          trB.appendChild(tdB);
         }
+        tbody.appendChild(trB);
 
         table.appendChild(tbody);
         wrap.appendChild(table);
@@ -824,54 +1198,48 @@
         inspectorBody.appendChild(block);
       } else if (node.type === 'activation') {
         const act = node.activation || 'linear';
-        inspectorTitle.textContent = `激活层 · ${act.toUpperCase()}`;
-        inspectorSubtitle.textContent = `维度: ${node.dim || 1}D · 样本 #${sampleIdx + 1}`;
+        const actTitleMap = { linear: 'Linear', sigmoid: 'Sigmoid', softmax: 'Softmax' };
+        inspectorTitle.textContent = `积木详解：激活函数 (${actTitleMap[act] || act})`;
+        inspectorSubtitle.textContent = `K = ${node.dim || 1} · 样本 p = ${sampleIdx + 1}`;
 
-        const formulas = {
-          linear: ['a = z', '∂L/∂z = ∂L/∂a'],
-          sigmoid: ['a = σ(z) = 1 / (1 + e⁻ᶻ)', '∂L/∂z = (∂L/∂a) · a(1 − a)'],
-          softmax: ['aₖ = e^(zₖ) / Σⱼ e^(zⱼ)', '∂L/∂zₖ = aₖ(∂L/∂aₖ − Σᵢ (∂L/∂aᵢ)·aᵢ)']
+        const formulaMap = {
+          linear: [
+            { tex: '\\mathbf{y} = \\mathrm{linear}(\\mathbf{u}) = \\mathbf{u}', fallback: '<b>y</b> = linear(<b>u</b>) = <b>u</b>' },
+            { tex: '\\nabla_{\\mathbf{u}} J = \\nabla_{\\mathbf{y}} J', fallback: '∇_<b>u</b> J = ∇_<b>y</b> J' }
+          ],
+          sigmoid: [
+            {
+              tex: 'y_k = \\sigma(u_k) = \\frac{1}{1 + e^{-u_k}}, \\quad \\sigma\'(u_k) = \\sigma(u_k)(1 - \\sigma(u_k))',
+              fallback: "yₖ = σ(uₖ) = 1 / (1 + e⁻ᵘᵏ),  σ'(uₖ) = σ(uₖ)(1 − σ(uₖ))"
+            },
+            {
+              tex: '\\nabla_{\\mathbf{u}} J = \\nabla_{\\mathbf{y}} J \\odot \\sigma\'(\\mathbf{u})',
+              fallback: "∇_<b>u</b> J = ∇_<b>y</b> J ⊙ σ'(<b>u</b>)"
+            }
+          ],
+          softmax: [
+            {
+              tex: 'y_k = \\frac{e^{u_k}}{\\sum_{j=1}^{K} e^{u_j}}',
+              fallback: 'yₖ = eᵘᵏ / Σⱼ eᵘʲ'
+            },
+            {
+              tex: '(\\nabla_{\\mathbf{u}} J)_k = y_k\\!\\left((\\nabla_{\\mathbf{y}} J)_k - \\sum_{j=1}^{K} (\\nabla_{\\mathbf{y}} J)_j y_j\\right)',
+              fallback: '(∇_<b>u</b> J)ₖ = yₖ((∇_<b>y</b> J)ₖ − Σⱼ (∇_<b>y</b> J)ⱼ yⱼ)'
+            }
+          ]
         };
-        const [fFwd, fBwd] = formulas[act] || formulas.linear;
 
-        const fBox = document.createElement('div');
-        fBox.className = 'formula-box';
-        fBox.innerHTML = `<span class="formula-label">前向与求导公式</span>${fFwd}<br>${fBwd}`;
-        inspectorBody.appendChild(fBox);
-
-        const row = document.createElement('div');
-        row.className = 'inspector-row';
-        row.innerHTML = `<label for="inspActSelect">激活函数类型</label>`;
-        const sel = document.createElement('select');
-        sel.id = 'inspActSelect';
-        [
-          ['linear', 'Linear (线性)'],
-          ['sigmoid', 'Sigmoid'],
-          ['softmax', 'Softmax']
-        ].forEach(([val, lbl]) => {
-          const opt = document.createElement('option');
-          opt.value = val;
-          opt.textContent = lbl;
-          if (act === val) opt.selected = true;
-          sel.appendChild(opt);
-        });
-        sel.addEventListener('change', () => {
-          stopAutoTrain();
-          node.activation = sel.value;
-          onTopologyChanged();
-        });
-        row.appendChild(sel);
-        inspectorBody.appendChild(row);
+        inspectorBody.appendChild(createFormulaBox('公式', formulaMap[act] || formulaMap.linear));
 
         if (rt && rt.inputs && rt.outputs) {
-          const zVec = rt.inputs[sampleIdx];
-          const aVec = rt.outputs[sampleIdx];
-          const gVec = rt.gradIn ? rt.gradIn[sampleIdx] : null;
+          const uVec = rt.inputs[rtIdx];
+          const yVec = rt.outputs[rtIdx];
+          const gVec = rt.gradIn ? rt.gradIn[rtIdx] : null;
           const block = document.createElement('div');
           block.className = 'matrix-block';
-          let html = `<h3>神经元激活状态 (样本 #${sampleIdx + 1})</h3><div class="matrix-table-wrap"><table class="matrix-table"><thead><tr><th>#</th><th>输入 z</th><th>输出 a</th><th>∂L/∂z</th></tr></thead><tbody>`;
-          for (let k = 0; k < aVec.length; k++) {
-            html += `<tr><td>${k + 1}</td><td>${fmt(zVec[k], 4)}</td><td style="color:#c4b5fd">${fmt(aVec[k], 4)}</td><td style="color:#fbbf24">${gVec ? fmtSigned(gVec[k], 4) : '—'}</td></tr>`;
+          let html = `<h3>神经元激活状态 (p = ${sampleIdx + 1})</h3><div class="matrix-table-wrap"><table class="matrix-table"><thead><tr><th>k</th><th>uₖ</th><th>yₖ = f(uₖ)</th><th>∇uₖ J</th></tr></thead><tbody>`;
+          for (let k = 0; k < yVec.length; k++) {
+            html += `<tr><td>${k + 1}</td><td>${fmt(uVec[k], 4)}</td><td style="color:#c4b5fd">${fmt(yVec[k], 4)}</td><td style="color:#fbbf24">${gVec ? fmtSigned(gVec[k], 4) : '—'}</td></tr>`;
           }
           html += '</tbody></table></div>';
           block.innerHTML = html;
@@ -879,52 +1247,86 @@
         }
       } else if (node.type === 'loss') {
         const lt = node.lossType || 'half_sse';
-        inspectorTitle.textContent = lt === 'cross_entropy' ? '损失函数 · 交叉熵' : '损失函数 · ½ 平方和';
-        inspectorSubtitle.textContent = `维度: ${node.dim || 1}D · 批量平均`;
+        const dim = node.dim || 1;
+        inspectorTitle.textContent = lt === 'cross_entropy' ? '积木详解：损失函数 (交叉熵 CE)' : '积木详解：损失函数 (平方和 SE)';
+        inspectorSubtitle.textContent = isSgd ? `K = ${dim} · 单样本 p = ${sampleIdx + 1} (SGD)` : `K = ${dim} · P = ${state.samples.length} (GD)`;
 
-        const isBinaryCE = lt === 'cross_entropy' && (node.dim || 1) === 1;
-        const fBox = document.createElement('div');
-        fBox.className = 'formula-box';
+        let lossLines;
         if (lt === 'half_sse') {
-          fBox.innerHTML = `<span class="formula-label">1/2 平方和误差 (Half-SSE)</span>L = (1 / 2N) Σₙ Σₖ (ŷₖ − yₖ)²<br>∂L/∂ŷₖ = ŷₖ − yₖ`;
-        } else if (isBinaryCE) {
-          fBox.innerHTML = `<span class="formula-label">二元交叉熵 (Binary Cross-Entropy)</span>L = −(1/N) Σₙ [y·ln(ŷ) + (1−y)·ln(1−ŷ)]<br>搭配 Sigmoid 时 ∂L/∂z = ŷ − y`;
+          if (dim === 1) {
+            lossLines = [
+              {
+                tex: 'J_p = \\frac{1}{2}(d_p - y_p)^2, \\quad J = \\frac{1}{2}\\sum_{p=1}^{P}(d_p - y_p)^2',
+                fallback: 'Jₚ = ½(dₚ − yₚ)²,  J = ½ Σ (dₚ − yₚ)²'
+              },
+              {
+                tex: '\\nabla_{y_p} J_p = -(d_p - y_p)',
+                fallback: '∇_y Jₚ = −(dₚ − yₚ)'
+              }
+            ];
+          } else {
+            lossLines = [
+              {
+                tex: 'J_p = \\frac{1}{2}\\|\\mathbf{d}_p - \\mathbf{y}_p\\|_2^2, \\quad J = \\frac{1}{2}\\sum_{p=1}^{P}\\|\\mathbf{d}_p - \\mathbf{y}_p\\|_2^2',
+                fallback: 'Jₚ = ½‖<b>d</b>ₚ − <b>y</b>ₚ‖²,  J = ½ Σ ‖<b>d</b>ₚ − <b>y</b>ₚ‖²'
+              },
+              {
+                tex: '\\nabla_{\\mathbf{y}_p} J_p = -(\\mathbf{d}_p - \\mathbf{y}_p)',
+                fallback: '∇_<b>y</b> Jₚ = −(<b>d</b>ₚ − <b>y</b>ₚ)'
+              }
+            ];
+          }
+        } else if (dim === 1) {
+          lossLines = [
+            {
+              tex: 'J_p = -d_p\\ln y_p - (1 - d_p)\\ln(1 - y_p), \\quad J = \\sum_{p=1}^{P} J_p',
+              fallback: 'Jₚ = −dₚ ln(yₚ) − (1−dₚ) ln(1−yₚ),  J = Σ Jₚ'
+            },
+            {
+              tex: '\\nabla_{y_p} J_p = -\\frac{d_p}{y_p} + \\frac{1 - d_p}{1 - y_p}',
+              fallback: '∇_y Jₚ = −dₚ/yₚ + (1−dₚ)/(1−yₚ)'
+            }
+          ];
         } else {
-          fBox.innerHTML = `<span class="formula-label">多分类交叉熵 (Categorical Cross-Entropy)</span>L = −(1/N) Σₙ Σₖ yₖ·ln(ŷₖ)<br>搭配 Softmax 时 ∂L/∂zₖ = ŷₖ − yₖ`;
+          lossLines = [
+            {
+              tex: 'J_p = -\\sum_{k=1}^{K} d_{pk}\\ln y_{pk}, \\quad J = \\sum_{p=1}^{P} J_p',
+              fallback: 'Jₚ = −Σₖ dₚₖ ln(yₚₖ),  J = Σ Jₚ'
+            },
+            {
+              tex: '(\\nabla_{\\mathbf{y}_p} J_p)_k = -\\frac{d_{pk}}{y_{pk}}',
+              fallback: '(∇_<b>y</b> Jₚ)ₖ = −dₚₖ / yₚₖ'
+            }
+          ];
         }
-        inspectorBody.appendChild(fBox);
 
-        const row = document.createElement('div');
-        row.className = 'inspector-row';
-        row.innerHTML = `<label for="inspLossSelect">损失函数类型</label>`;
-        const sel = document.createElement('select');
-        sel.id = 'inspLossSelect';
-        [
-          ['half_sse', '1/2 平方和 (Half-SSE)'],
-          ['cross_entropy', '交叉熵 (Cross-Entropy)']
-        ].forEach(([val, lbl]) => {
-          const opt = document.createElement('option');
-          opt.value = val;
-          opt.textContent = lbl;
-          if (lt === val) opt.selected = true;
-          sel.appendChild(opt);
-        });
-        sel.addEventListener('change', () => {
-          stopAutoTrain();
-          node.lossType = sel.value;
-          onTopologyChanged();
-        });
-        row.appendChild(sel);
-        inspectorBody.appendChild(row);
+        inspectorBody.appendChild(createFormulaBox('公式', lossLines));
+
+        const warnList = rt && rt.warnings && rt.warnings.length > 0 ? rt.warnings : rt && rt.warning ? [rt.warning] : [];
+        if (warnList.length > 0) {
+          const warnWrap = document.createElement('div');
+          warnWrap.className = 'inspector-warn-list';
+          for (const msg of warnList) {
+            const item = document.createElement('div');
+            item.className = 'inspector-warn-item';
+            item.textContent = `⚠ ${msg}`;
+            warnWrap.appendChild(item);
+          }
+          inspectorBody.appendChild(warnWrap);
+        }
 
         if (rt && rt.sampleLosses) {
           const block = document.createElement('div');
           block.className = 'matrix-block';
-          let html = `<h3>各样本损失明细 (均值 ${rt.batchLoss.toFixed(4)})</h3><div class="matrix-table-wrap"><table class="matrix-table"><thead><tr><th>#</th><th>预测 ŷ</th><th>目标 y</th><th>L⁽ⁿ⁾</th></tr></thead><tbody>`;
+          const title = isSgd
+            ? `单样本损失明细 (p = ${sampleIdx + 1})`
+            : `各样本损失明细 (总损失 J = ${rt.batchLoss.toFixed(4)})`;
+          let html = `<h3>${title}</h3><div class="matrix-table-wrap"><table class="matrix-table"><thead><tr><th>p</th><th>输出 y</th><th>期望 d</th><th>Jₚ</th></tr></thead><tbody>`;
           for (let n = 0; n < rt.sampleLosses.length; n++) {
-            const pStr = rt.inputs[n].map((v) => v.toFixed(2)).join(',');
-            const tStr = rt.targets[n].map((v) => v.toFixed(2)).join(',');
-            html += `<tr><td>${n + 1}</td><td style="color:#7dd3fc">${pStr}</td><td style="color:#fda4af">${tStr}</td><td>${rt.sampleLosses[n].toFixed(4)}</td></tr>`;
+            const rowNum = isSgd ? sampleIdx + 1 : n + 1;
+            const yStr = rt.inputs[n].map((v) => v.toFixed(2)).join(',');
+            const dStr = rt.targets[n].map((v) => v.toFixed(2)).join(',');
+            html += `<tr><td>${rowNum}</td><td style="color:#7dd3fc">${yStr}</td><td style="color:#fda4af">${dStr}</td><td>${rt.sampleLosses[n].toFixed(4)}</td></tr>`;
           }
           html += '</tbody></table></div>';
           block.innerHTML = html;
@@ -933,66 +1335,56 @@
       }
     }
 
-    /**
-     * Fast in-place update of Dense weight matrix cells during Auto-Train without recreating DOM.
-     */
-    function refreshInspectorNumbers() {
-      const node = state.graph.nodes.find((n) => n.id === state.selectedNodeId);
-      if (!node || node.type !== 'dense') return;
-      for (let j = 0; j < node.outDim; j++) {
-        for (let i = 0; i < node.inDim; i++) {
-          const wInp = inspectorBody.querySelector(`input[data-w-cell="${j}_${i}"]`);
-          if (wInp && document.activeElement !== wInp) {
-            const w = node.weights[j][i];
-            wInp.value = w.toFixed(3);
-            wInp.classList.toggle('is-pos', w >= 0);
-            wInp.classList.toggle('is-neg', w < 0);
-          }
-          const gSpan = inspectorBody.querySelector(`span[data-g-cell="${j}_${i}"]`);
-          if (gSpan) {
-            const gw = node.gradW && node.gradW[j] ? node.gradW[j][i] : null;
-            gSpan.textContent = gw !== null ? `∇${fmtSigned(gw, 3)}` : '';
-          }
-          const dSpan = inspectorBody.querySelector(`span[data-d-cell="${j}_${i}"]`);
-          if (dSpan) {
-            const dw = node.deltaW && node.deltaW[j] ? node.deltaW[j][i] : null;
-            dSpan.textContent = dw !== null ? `Δ${fmtSigned(dw, 3)}` : '';
-          }
-        }
-        const bInp = inspectorBody.querySelector(`input[data-b-cell="${j}"]`);
-        if (bInp && document.activeElement !== bInp) {
-          const b = node.biases[j];
-          bInp.value = b.toFixed(3);
-          bInp.classList.toggle('is-pos', b >= 0);
-          bInp.classList.toggle('is-neg', b < 0);
-        }
-        const gbSpan = inspectorBody.querySelector(`span[data-gb-cell="${j}"]`);
-        if (gbSpan) {
-          gbSpan.textContent = node.gradB ? `∇${fmtSigned(node.gradB[j], 3)}` : '';
-        }
-        const dbSpan = inspectorBody.querySelector(`span[data-db-cell="${j}"]`);
-        if (dbSpan) {
-          dbSpan.textContent = node.deltaB ? `Δ${fmtSigned(node.deltaB[j], 3)}` : '';
-        }
-      }
+    // ==================== PROJECT NAME INLINE EDIT ====================
+    function renderProjectName() {
+      const name = (state.projectName && state.projectName.trim()) || '未命名工程';
+      state.projectName = name;
+      projectNameText.textContent = name;
+      projectNameText.title = name;
     }
 
-    // ==================== PRESET LOADING ====================
+    function startProjectNameEdit() {
+      projectNameInput.value = state.projectName || '';
+      projectNameText.hidden = true;
+      btnEditProjectName.hidden = true;
+      projectNameInput.hidden = false;
+      projectNameInput.focus();
+      projectNameInput.select();
+    }
+
+    function finishProjectNameEdit(commit) {
+      if (projectNameInput.hidden) return;
+      if (commit) {
+        const next = projectNameInput.value.trim();
+        if (next) {
+          state.projectName = next;
+          scheduleAutoSave();
+        }
+      }
+      renderProjectName();
+      projectNameInput.hidden = true;
+      projectNameText.hidden = false;
+      btnEditProjectName.hidden = false;
+    }
+
+    // ==================== PRESET LOADING & MODAL ====================
     function loadPreset(presetId) {
-      stopAutoTrain();
       const preset = NNLab.Presets.find((p) => p.id === presetId) || NNLab.Presets[0];
+      state.currentPresetId = preset.id;
+      state.projectName = preset.name;
+      renderProjectName();
       const built = preset.build();
       state.graph = {
         nodes: built.nodes,
         edges: built.edges
       };
-      state.samples = built.samples.map((s) => ({ x: s.x.slice(), y: s.y.slice() }));
+      state.samples = built.samples.map((s) => ({ x: s.x.slice(), d: (s.d || s.y || []).slice() }));
       state.inspectedSampleIdx = 0;
+      state.activeScope = { mode: 'batch', sampleIdx: 0 };
       state.epoch = 0;
       state.lossHistory = [];
       lrInput.value = String(preset.lr);
 
-      // Select first Dense node by default so the live weight matrix is immediately showcased
       const firstDense = state.graph.nodes.find((n) => n.type === 'dense');
       state.selectedNodeId = firstDense ? firstDense.id : state.graph.nodes[0]?.id || null;
 
@@ -1002,53 +1394,365 @@
       });
     }
 
+    function renderPresetModalList() {
+      presetModalList.innerHTML = '';
+      const groups = [];
+      const groupMap = new Map();
+
+      for (const preset of NNLab.Presets) {
+        const gName = preset.group || '教学预设';
+        if (!groupMap.has(gName)) {
+          const arr = [];
+          groupMap.set(gName, arr);
+          groups.push({ name: gName, items: arr });
+        }
+        groupMap.get(gName).push(preset);
+      }
+
+      for (const group of groups) {
+        const block = document.createElement('div');
+        block.className = 'preset-group-block';
+
+        const heading = document.createElement('div');
+        heading.className = 'preset-group-heading';
+        heading.textContent = group.name;
+        block.appendChild(heading);
+
+        for (const preset of group.items) {
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'preset-card';
+
+          const top = document.createElement('div');
+          top.className = 'preset-card-top';
+
+          const nameEl = document.createElement('span');
+          nameEl.className = 'preset-card-name';
+          nameEl.textContent = preset.name;
+
+          const tagsWrap = document.createElement('div');
+          tagsWrap.className = 'preset-card-tags';
+          const tagParts = String(preset.tag || '')
+            .split('·')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          tagParts.forEach((part, idx) => {
+            const tagEl = document.createElement('span');
+            tagEl.className = `preset-card-tag ${idx === 0 ? 'tag-dims' : 'tag-funcs'}`;
+            tagEl.textContent = part;
+            tagsWrap.appendChild(tagEl);
+          });
+
+          top.appendChild(nameEl);
+          top.appendChild(tagsWrap);
+
+          const descEl = document.createElement('div');
+          descEl.className = 'preset-card-desc';
+          descEl.textContent = preset.description || '';
+
+          card.appendChild(top);
+          card.appendChild(descEl);
+
+          card.addEventListener('click', () => {
+            loadPreset(preset.id);
+            closePresetModal();
+          });
+
+          block.appendChild(card);
+        }
+
+        presetModalList.appendChild(block);
+      }
+    }
+
+    function openPresetModal() {
+      renderPresetModalList();
+      presetModal.hidden = false;
+    }
+
+    function closePresetModal() {
+      presetModal.hidden = true;
+    }
+
+    // ==================== PROJECT SAVE / LOAD / RESTORE ====================
+    function applyProject(project, options) {
+      stopAutoTrain(false);
+      const opts = options || {};
+      autoSaveSuspended = true;
+      try {
+        state.currentPresetId = project.meta ? project.meta.presetId : null;
+        const matchedPreset = state.currentPresetId
+          ? NNLab.Presets.find((p) => p.id === state.currentPresetId)
+          : null;
+        state.projectName =
+          (project.meta && project.meta.name) ||
+          opts.fallbackName ||
+          (matchedPreset && matchedPreset.name) ||
+          '未命名工程';
+        renderProjectName();
+        state.graph = {
+          nodes: project.graph.nodes,
+          edges: project.graph.edges
+        };
+        state.samples = project.data.samples.map((s) => ({
+          x: s.x.slice(),
+          d: s.d.slice()
+        }));
+
+        state.sgdMode = Boolean(project.training.sgdMode);
+        toggleSgdMode.checked = state.sgdMode;
+        lrInput.value = String(project.training.lr);
+
+        state.epoch = project.training.epoch || 0;
+        state.lossHistory = (project.training.lossHistory || []).map((pt) => ({
+          epoch: pt.epoch,
+          loss: pt.loss
+        }));
+
+        toggleWeightLabels.checked = project.ui.showWeightLabels;
+        toggleGradLabels.checked = project.ui.showGradLabels;
+        graphUI.setOptions({
+          showWeightLabels: toggleWeightLabels.checked,
+          showGradLabels: toggleGradLabels.checked
+        });
+
+        state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+        syncSamplesToDimensions();
+        NNLab.Engine.clearRuntime(state.graph);
+
+        state.inspectedSampleIdx = clamp(
+          project.training.inspectedSampleIdx || 0,
+          0,
+          Math.max(0, state.samples.length - 1)
+        );
+        state.activeScope = { mode: 'batch', sampleIdx: state.inspectedSampleIdx };
+        state.activeActionKey = null;
+        state.pipelineStage = 'idle';
+        state.lastForward = null;
+        state.allPreds = null;
+
+        const firstDense = state.graph.nodes.find((n) => n.type === 'dense');
+        state.selectedNodeId =
+          project.ui.selectedNodeId || (firstDense ? firstDense.id : state.graph.nodes[0]?.id || null);
+
+        if (project.visualizer) {
+          visualizer.applySettings(project.visualizer);
+        }
+
+        if (state.analysis.validForward) {
+          state.lastForward = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
+          state.allPreds = state.lastForward ? state.lastForward.predictions : null;
+          state.pipelineStage = 'forwarded';
+        }
+
+        graphUI.rebuild(state);
+        renderDataTable();
+        renderInspector();
+        updateControlsState();
+        visualizer.render(state);
+        visualizer.renderLossChart(state.lossHistory);
+
+        requestAnimationFrame(() => {
+          graphUI.fitView(state);
+        });
+      } finally {
+        autoSaveSuspended = false;
+      }
+
+      if (!opts.skipSave) {
+        saveAutoSaveNow();
+      }
+    }
+
+    function downloadProjectFile() {
+      const snapshot = buildProjectSnapshot();
+      const jsonText = JSON.stringify(snapshot, null, 2);
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const filename = NNLab.Project.makeFilename(snapshot);
+
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      saveAutoSaveNow();
+      showToast(`已下载工程：${filename}`);
+    }
+
+    function handleProjectFileImport(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = typeof reader.result === 'string' ? reader.result : '';
+        const parsed = NNLab.Project.parseProject(text);
+        if (!parsed.ok) {
+          showToast(`加载失败：${parsed.error}`, true);
+          return;
+        }
+        const fallbackName = file.name.replace(/\.dldl\.json$/i, '').replace(/\.json$/i, '');
+        applyProject(parsed.project, { fallbackName });
+        showToast(`已加载工程：${file.name}`);
+      };
+      reader.onerror = () => {
+        showToast('读取工程文件失败，请重试。', true);
+      };
+      reader.readAsText(file, 'utf-8');
+    }
+
+    // ==================== AI PROMPT MODAL ====================
+    function buildMergedAiPrompt() {
+      const currentSnap = toggleIncludeProjectJson.checked ? buildProjectSnapshot() : null;
+      return NNLab.Project.buildAiPrompt(aiPromptInput.value, currentSnap);
+    }
+
+    function updatePromptPreview() {
+      if (promptPreviewCode && (!promptModal.hidden || promptPreviewDetails.open)) {
+        promptPreviewCode.textContent = buildMergedAiPrompt();
+      }
+    }
+
+    function openPromptModal() {
+      promptModal.hidden = false;
+      updatePromptPreview();
+      aiPromptInput.focus();
+    }
+
+    function closePromptModal() {
+      promptModal.hidden = true;
+    }
+
+    async function copyTextToClipboard(text) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (_) {
+          // fallback below
+        }
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (_) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      return ok;
+    }
+
     // ==================== EVENT WIRING ====================
-    // Populate Presets dropdown
-    NNLab.Presets.forEach((p) => {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.name;
-      presetSelect.appendChild(opt);
+    btnEditProjectName.addEventListener('click', startProjectNameEdit);
+    projectNameText.addEventListener('dblclick', startProjectNameEdit);
+    projectNameInput.addEventListener('blur', () => finishProjectNameEdit(true));
+    projectNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finishProjectNameEdit(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishProjectNameEdit(false);
+      }
     });
 
-    presetSelect.addEventListener('change', () => {
-      loadPreset(presetSelect.value);
+    btnOpenPresetModal.addEventListener('click', openPresetModal);
+    btnDownloadProject.addEventListener('click', downloadProjectFile);
+    btnLoadProject.addEventListener('click', () => {
+      projectFileInput.value = '';
+      projectFileInput.click();
+    });
+    btnOpenPromptModal.addEventListener('click', openPromptModal);
+    projectFileInput.addEventListener('change', () => {
+      const file = projectFileInput.files && projectFileInput.files[0];
+      handleProjectFileImport(file);
+      projectFileInput.value = '';
     });
 
-    // Step-by-step buttons
+    btnClosePromptModal.addEventListener('click', closePromptModal);
+    promptModal.addEventListener('click', (e) => {
+      if (e.target === promptModal) closePromptModal();
+    });
+    aiPromptInput.addEventListener('input', updatePromptPreview);
+    toggleIncludeProjectJson.addEventListener('change', updatePromptPreview);
+    promptPreviewDetails.addEventListener('toggle', updatePromptPreview);
+    btnClearPromptInput.addEventListener('click', () => {
+      aiPromptInput.value = '';
+      updatePromptPreview();
+      aiPromptInput.focus();
+    });
+    btnDownloadPromptJson.addEventListener('click', downloadProjectFile);
+    btnCopyPrompt.addEventListener('click', async () => {
+      const merged = buildMergedAiPrompt();
+      const copied = await copyTextToClipboard(merged);
+      if (copied) {
+        showToast('已复制融合提示词到剪贴板');
+      } else {
+        showToast('复制失败，请展开下方预览手动复制', true);
+      }
+    });
+
+    btnClosePresetModal.addEventListener('click', closePresetModal);
+    presetModal.addEventListener('click', (e) => {
+      if (e.target === presetModal) closePresetModal();
+    });
+
     btnForward.addEventListener('click', () => {
-      stopAutoTrain();
-      runForwardOnly();
+      stopAutoTrain(true);
+      runBatchForward(true);
     });
-
     btnBackward.addEventListener('click', () => {
-      stopAutoTrain();
-      runBackwardOnly();
+      stopAutoTrain(true);
+      runBatchBackward(true);
     });
-
     btnUpdate.addEventListener('click', () => {
-      stopAutoTrain();
-      runUpdateOnly();
+      stopAutoTrain(true);
+      runBatchUpdate(true);
+    });
+    btnAutoTrain.addEventListener('click', toggleAutoTrain);
+
+    lrInput.addEventListener('change', scheduleAutoSave);
+    lrInput.addEventListener('input', scheduleAutoSave);
+
+    toggleSgdMode.addEventListener('change', () => {
+      state.sgdMode = toggleSgdMode.checked;
+      if (!state.sgdMode && state.activeScope.mode === 'sgd') {
+        state.activeActionKey = null;
+        runBatchForward(false);
+      }
+      renderDataTable();
+      updateControlsState();
+      scheduleAutoSave();
     });
 
-    btnTrainStep.addEventListener('click', () => {
-      stopAutoTrain();
-      runFullTrainStep(false);
-    });
+    function renderPaletteFormulas() {
+      modulePalette.querySelectorAll('.palette-formula').forEach((el) => {
+        const tex = el.dataset.tex || '';
+        const fallback = el.dataset.fallback || '';
+        if (global.katex && typeof global.katex.render === 'function' && tex) {
+          try {
+            global.katex.render(tex, el, { displayMode: false, throwOnError: false });
+            return;
+          } catch (_) {
+            // fallback below
+          }
+        }
+        el.innerHTML = fallback;
+      });
+    }
 
-    btnAutoTrain.addEventListener('click', () => {
-      if (state.isAutoTraining) stopAutoTrain();
-      else startAutoTrain();
-    });
-
-    btnResetWeights.addEventListener('click', () => {
-      stopAutoTrain();
-      NNLab.Engine.resetAllWeights(state.graph);
-      state.epoch = 0;
-      state.lossHistory = [];
-      runForwardOnly();
-      visualizer.renderLossChart(state.lossHistory);
-    });
+    renderPaletteFormulas();
 
     // Palette Drag & Click
     modulePalette.querySelectorAll('.palette-item').forEach((item) => {
@@ -1074,11 +1778,13 @@
     toggleWeightLabels.addEventListener('change', () => {
       graphUI.setOptions({ showWeightLabels: toggleWeightLabels.checked });
       graphUI.rebuild(state);
+      scheduleAutoSave();
     });
 
     toggleGradLabels.addEventListener('change', () => {
       graphUI.setOptions({ showGradLabels: toggleGradLabels.checked });
       graphUI.refreshValues(state);
+      scheduleAutoSave();
     });
 
     btnAutoLayout.addEventListener('click', () => graphUI.autoLayout(state));
@@ -1087,44 +1793,29 @@
     btnZoomOut.addEventListener('click', () => graphUI.zoomBy(0.87));
 
     // Data controls
-    btnAddSample.addEventListener('click', () => {
-      stopAutoTrain();
-      const inDim = state.analysis ? state.analysis.inputDim : 1;
-      const outDim = state.analysis ? state.analysis.outputDim : 1;
-      const last = state.samples[state.samples.length - 1];
-      const newX = last
-        ? last.x.map((v) => Math.round((v + (Math.random() - 0.5) * 0.6) * 100) / 100)
-        : new Array(inDim).fill(0);
-      const newY = last ? last.y.slice() : new Array(outDim).fill(0);
-      state.samples.push({ x: newX, y: newY });
-      state.inspectedSampleIdx = state.samples.length - 1;
-      runForwardOnly();
-      renderDataTable();
-    });
+    btnAddSample.addEventListener('click', addOneSample);
 
     btnClearSamples.addEventListener('click', () => {
-      stopAutoTrain();
       const inDim = state.analysis ? state.analysis.inputDim : 1;
       const outDim = state.analysis ? state.analysis.outputDim : 1;
       const first = state.samples[0];
       state.samples = [
         {
           x: first ? first.x.slice(0, inDim) : new Array(inDim).fill(0.5),
-          y: first ? first.y.slice(0, outDim) : new Array(outDim).fill(1)
+          d: first ? first.d.slice(0, outDim) : new Array(outDim).fill(1)
         }
       ];
       state.inspectedSampleIdx = 0;
-      runForwardOnly();
+      runBatchForward();
       renderDataTable();
     });
 
     // Batch Import Modal
     function openBatchModal() {
-      stopAutoTrain();
       const inDim = state.analysis ? state.analysis.inputDim : 1;
       const outDim = state.analysis ? state.analysis.outputDim : 1;
-      batchModalHelp.textContent = `当前网络需要每行 ${inDim + outDim} 个数字：前 ${inDim} 列为输入 x，后 ${outDim} 列为目标 y（用逗号或空格分隔）。`;
-      batchTextarea.value = state.samples.map((s) => [...s.x, ...s.y].join(', ')).join('\n');
+      batchModalHelp.textContent = `当前网络需要每行 ${inDim + outDim} 个数字：前 ${inDim} 列为输入 x，后 ${outDim} 列为期望 d（用逗号或空格分隔）。`;
+      batchTextarea.value = state.samples.map((s) => [...s.x, ...s.d].join(', ')).join('\n');
       batchModalError.hidden = true;
       batchModal.hidden = false;
       batchTextarea.focus();
@@ -1166,25 +1857,73 @@
         }
         parsed.push({
           x: parts.slice(0, inDim),
-          y: parts.slice(inDim, expected)
+          d: parts.slice(inDim, expected)
         });
       }
 
       state.samples = parsed;
       state.inspectedSampleIdx = 0;
       closeBatchModal();
-      runForwardOnly();
+      runBatchForward();
       renderDataTable();
     });
 
-    // Re-render canvases cleanly on window resize
+    // Collapsible Sidebar Sections
+    document.querySelectorAll('.panel-section[data-collapsible]').forEach((section) => {
+      const toggle = section.querySelector(':scope > .section-header.section-toggle');
+      if (!toggle) return;
+
+      const handleToggle = () => {
+        const collapsed = section.classList.toggle('is-collapsed');
+        toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        if (!collapsed) {
+          const kind = section.dataset.collapsible;
+          if (kind === 'viz' || kind === 'loss') {
+            requestAnimationFrame(() => {
+              visualizer.render(state);
+              visualizer.renderLossChart(state.lossHistory);
+            });
+          }
+        }
+      };
+
+      toggle.addEventListener('click', handleToggle);
+      toggle.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleToggle();
+        }
+      });
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!presetModal.hidden) closePresetModal();
+        if (!promptModal.hidden) closePromptModal();
+        if (!batchModal.hidden) closeBatchModal();
+      }
+    });
+
     window.addEventListener('resize', () => {
       visualizer.render(state);
       visualizer.renderLossChart(state.lossHistory);
     });
 
-    // Boot default preset!
-    loadPreset('2d-xor');
+    window.addEventListener('beforeunload', saveAutoSaveNow);
+    window.addEventListener('pagehide', saveAutoSaveNow);
+
+    window.addEventListener('load', () => {
+      renderPaletteFormulas();
+      graphUI.rebuild(state);
+      renderInspector();
+    });
+
+    const restoredProject = NNLab.Project.loadFromStorage();
+    if (restoredProject && restoredProject.graph.nodes.length > 0) {
+      applyProject(restoredProject, { skipSave: true });
+    } else {
+      loadPreset('mlp');
+    }
   }
 
   if (document.readyState === 'loading') {

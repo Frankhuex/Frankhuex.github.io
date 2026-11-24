@@ -9,30 +9,30 @@
     return val < lo ? lo : val > hi ? hi : val;
   }
 
-  function sigmoid(z) {
-    if (z >= 0) {
-      const ez = Math.exp(-z);
-      return 1 / (1 + ez);
+  function sigmoid(u) {
+    if (u >= 0) {
+      const eu = Math.exp(-u);
+      return 1 / (1 + eu);
     }
-    const ez = Math.exp(z);
-    return ez / (1 + ez);
+    const eu = Math.exp(u);
+    return eu / (1 + eu);
   }
 
   function softmax(vec) {
     let maxVal = -Infinity;
-    for (let i = 0; i < vec.length; i++) {
-      if (vec[i] > maxVal) maxVal = vec[i];
+    for (let k = 0; k < vec.length; k++) {
+      if (vec[k] > maxVal) maxVal = vec[k];
     }
     const exps = new Array(vec.length);
     let sum = 0;
-    for (let i = 0; i < vec.length; i++) {
-      const e = Math.exp(vec[i] - maxVal);
-      exps[i] = e;
+    for (let k = 0; k < vec.length; k++) {
+      const e = Math.exp(vec[k] - maxVal);
+      exps[k] = e;
       sum += e;
     }
     const out = new Array(vec.length);
-    for (let i = 0; i < vec.length; i++) {
-      out[i] = exps[i] / sum;
+    for (let k = 0; k < vec.length; k++) {
+      out[k] = exps[k] / sum;
     }
     return out;
   }
@@ -50,15 +50,22 @@
     return Math.round(randUniform(0.35) * 1000) / 1000;
   }
 
+  /**
+   * Weight matrix W has shape n x K (inDim x outDim):
+   * W = (w_1 ... w_K), where W[i][k] connects input i to neuron k.
+   * Bias vector b has shape K (outDim).
+   */
   function createDenseParams(inDim, outDim) {
     const weights = [];
-    const biases = [];
-    for (let j = 0; j < outDim; j++) {
+    for (let i = 0; i < inDim; i++) {
       const row = [];
-      for (let i = 0; i < inDim; i++) {
+      for (let k = 0; k < outDim; k++) {
         row.push(initWeightValue(inDim, outDim));
       }
       weights.push(row);
+    }
+    const biases = [];
+    for (let k = 0; k < outDim; k++) {
       biases.push(initBiasValue());
     }
     return { weights, biases };
@@ -68,20 +75,22 @@
     const oldW = Array.isArray(node.weights) ? node.weights : [];
     const oldB = Array.isArray(node.biases) ? node.biases : [];
     const weights = [];
-    const biases = [];
-    for (let j = 0; j < newOutDim; j++) {
+    for (let i = 0; i < newInDim; i++) {
       const row = [];
-      const oldRow = oldW[j];
-      for (let i = 0; i < newInDim; i++) {
-        if (oldRow && typeof oldRow[i] === 'number' && Number.isFinite(oldRow[i])) {
-          row.push(oldRow[i]);
+      const oldRow = oldW[i];
+      for (let k = 0; k < newOutDim; k++) {
+        if (oldRow && typeof oldRow[k] === 'number' && Number.isFinite(oldRow[k])) {
+          row.push(oldRow[k]);
         } else {
           row.push(initWeightValue(newInDim, newOutDim));
         }
       }
       weights.push(row);
-      if (typeof oldB[j] === 'number' && Number.isFinite(oldB[j])) {
-        biases.push(oldB[j]);
+    }
+    const biases = [];
+    for (let k = 0; k < newOutDim; k++) {
+      if (typeof oldB[k] === 'number' && Number.isFinite(oldB[k])) {
+        biases.push(oldB[k]);
       } else {
         biases.push(initBiasValue());
       }
@@ -123,10 +132,6 @@
     }
   }
 
-  /**
-   * Analyzes graph topology starting from the primary Input node,
-   * infers tensor dimensions along connected modules, and reports status.
-   */
   function analyzeGraph(graph) {
     const nodeMap = new Map();
     for (const n of graph.nodes) {
@@ -134,11 +139,9 @@
     }
 
     const outEdgeMap = new Map();
-    const inEdgeMap = new Map();
     for (const e of graph.edges) {
       if (nodeMap.has(e.from) && nodeMap.has(e.to)) {
         outEdgeMap.set(e.from, e);
-        inEdgeMap.set(e.to, e);
       }
     }
 
@@ -148,7 +151,7 @@
         validForward: false,
         validTrain: false,
         statusLevel: 'err',
-        statusText: '缺少输入层 (Input)',
+        statusText: '缺少输入层',
         chain: [],
         activeNodeIds: new Set(),
         activeEdgeIds: new Set(),
@@ -161,7 +164,6 @@
       };
     }
 
-    // Prefer an input node that actually has an outgoing connection
     const inputNode = inputNodes.find((n) => outEdgeMap.has(n.id)) || inputNodes[0];
 
     const chain = [];
@@ -193,7 +195,7 @@
         validForward: false,
         validTrain: false,
         statusLevel: 'err',
-        statusText: '检测到环路连接，请断开循环边',
+        statusText: '检测到环路连接',
         chain,
         activeNodeIds,
         activeEdgeIds,
@@ -206,7 +208,6 @@
       };
     }
 
-    // Propagate dimensions along the active chain
     let curDim = Math.max(1, Math.min(6, Math.round(inputNode.dim || 1)));
     inputNode.dim = curDim;
 
@@ -222,8 +223,8 @@
           node.inDim !== curDim ||
           node.outDim !== targetOut ||
           !Array.isArray(node.weights) ||
-          node.weights.length !== targetOut ||
-          (node.weights[0] && node.weights[0].length !== curDim)
+          node.weights.length !== curDim ||
+          (node.weights[0] && node.weights[0].length !== targetOut)
         ) {
           resizeDenseParams(node, curDim, targetOut);
         }
@@ -237,12 +238,11 @@
         node.dim = curDim;
         lossNode = node;
       } else if (node.type === 'input') {
-        // An extra input connected mid-chain is invalid
         return {
           validForward: false,
           validTrain: false,
           statusLevel: 'err',
-          statusText: '输入层只能位于网络起点',
+          statusText: '输入层只能位于起点',
           chain,
           activeNodeIds,
           activeEdgeIds,
@@ -256,15 +256,14 @@
       }
     }
 
-    // Ensure disconnected dense nodes still have valid weight arrays
     for (const node of graph.nodes) {
       if (node.type === 'dense' && !activeNodeIds.has(node.id)) {
         const dIn = Math.max(1, Math.min(8, Math.round(node.inDim || 2)));
         const dOut = Math.max(1, Math.min(8, Math.round(node.outDim || 2)));
         if (
           !Array.isArray(node.weights) ||
-          node.weights.length !== dOut ||
-          (node.weights[0] && node.weights[0].length !== dIn)
+          node.weights.length !== dIn ||
+          (node.weights[0] && node.weights[0].length !== dOut)
         ) {
           resizeDenseParams(node, dIn, dOut);
         }
@@ -277,13 +276,13 @@
     const validTrain = Boolean(lossNode && denseNodes.length > 0);
 
     let statusLevel = 'ok';
-    let statusText = `网络就绪 (${inputDim}D → ${outputDim}D)`;
+    let statusText = `${inputDim}→${outputDim}`;
     if (!lossNode) {
       statusLevel = 'warn';
-      statusText = `仅可前向推理 · 请连接 Loss 模块以启用反向传播`;
+      statusText = '未连接损失函数';
     } else if (denseNodes.length === 0) {
       statusLevel = 'warn';
-      statusText = `无全连接层 (Dense)，没有可训练权重`;
+      statusText = '无可训练全连接层';
     }
 
     return {
@@ -304,7 +303,10 @@
   }
 
   /**
-   * Forward pass for a single sample or batch of samples.
+   * Forward pass for P samples: {(x_p, d_p)}_{p=1}^P.
+   * Dense: u_p = W^T x_p + b  (W in R^{n x K})
+   * Activation: y_p = f(u_p)
+   * Loss: J = sum_{p=1}^P J_p
    */
   function forward(graph, samples, analysis) {
     const info = analysis || analyzeGraph(graph);
@@ -312,10 +314,9 @@
       return null;
     }
 
-    const N = samples.length;
+    const P = samples.length;
     const chain = info.chain;
 
-    // Reset runtime on all nodes first
     for (const node of graph.nodes) {
       node.runtime = null;
     }
@@ -340,24 +341,23 @@
       const node = chain[idx];
 
       if (node.type === 'dense') {
-        const nextBatch = new Array(N);
-        const W = node.weights;
-        const b = node.biases;
-        const outDim = node.outDim;
+        const nextBatch = new Array(P);
+        const W = node.weights; // shape n x K
+        const b = node.biases;  // shape K
         const inDim = node.inDim;
+        const outDim = node.outDim;
 
-        for (let n = 0; n < N; n++) {
-          const x = currentBatch[n];
-          const z = new Array(outDim);
-          for (let j = 0; j < outDim; j++) {
-            let sum = b[j];
-            const row = W[j];
+        for (let p = 0; p < P; p++) {
+          const x = currentBatch[p];
+          const u = new Array(outDim);
+          for (let k = 0; k < outDim; k++) {
+            let sum = b[k];
             for (let i = 0; i < inDim; i++) {
-              sum += row[i] * x[i];
+              sum += W[i][k] * x[i];
             }
-            z[j] = sum;
+            u[k] = sum;
           }
-          nextBatch[n] = z;
+          nextBatch[p] = u;
         }
 
         node.runtime = {
@@ -368,23 +368,23 @@
         };
         currentBatch = nextBatch;
       } else if (node.type === 'activation') {
-        const nextBatch = new Array(N);
+        const nextBatch = new Array(P);
         const act = node.activation || 'linear';
 
-        for (let n = 0; n < N; n++) {
-          const z = currentBatch[n];
+        for (let p = 0; p < P; p++) {
+          const u = currentBatch[p];
           if (act === 'linear') {
-            nextBatch[n] = z.slice();
+            nextBatch[p] = u.slice();
           } else if (act === 'sigmoid') {
-            const a = new Array(z.length);
-            for (let k = 0; k < z.length; k++) {
-              a[k] = sigmoid(z[k]);
+            const y = new Array(u.length);
+            for (let k = 0; k < u.length; k++) {
+              y[k] = sigmoid(u[k]);
             }
-            nextBatch[n] = a;
+            nextBatch[p] = y;
           } else if (act === 'softmax') {
-            nextBatch[n] = softmax(z);
+            nextBatch[p] = softmax(u);
           } else {
-            nextBatch[n] = z.slice();
+            nextBatch[p] = u.slice();
           }
         }
 
@@ -397,92 +397,119 @@
         currentBatch = nextBatch;
       } else if (node.type === 'loss') {
         const lossType = node.lossType || 'half_sse';
-        const sampleLosses = new Array(N);
+        const sampleLosses = new Array(P);
         let totalLoss = 0;
-        let warning = null;
-        const targets = samples.map((s) => {
+        const desiredList = samples.map((s) => {
+          const src = s.d || s.y || [];
           const vec = new Array(info.outputDim);
           for (let k = 0; k < info.outputDim; k++) {
-            const v = Number(s.y[k]);
+            const v = Number(src[k]);
             vec[k] = Number.isFinite(v) ? v : 0;
           }
           return vec;
         });
 
-        for (let n = 0; n < N; n++) {
-          const yHat = currentBatch[n];
-          const yTrue = targets[n];
-          let L = 0;
+        const warnings = [];
+        const addWarn = (msg) => {
+          if (msg && !warnings.includes(msg)) warnings.push(msg);
+        };
+        const prevNode = idx > 0 ? chain[idx - 1] : null;
+        const prevAct = prevNode && prevNode.type === 'activation' ? prevNode.activation : null;
+
+        if (lossType === 'cross_entropy') {
+          if (info.outputDim === 1 && prevAct !== 'sigmoid') {
+            addWarn('前一层未接 Sigmoid：当前输出 y 未经概率归一化，继续训练易越出 (0, 1) 导致截断失真或无法收敛。');
+          } else if (info.outputDim >= 2 && prevAct !== 'softmax') {
+            addWarn('前一层未接 Softmax：多维交叉熵要求输出 y 为非负且和为 1 的概率分布，直接连接可能导致梯度异常或不收敛。');
+          }
+        }
+
+        for (let p = 0; p < P; p++) {
+          const yVec = currentBatch[p];
+          const dVec = desiredList[p];
+          let Jp = 0;
 
           if (lossType === 'half_sse') {
-            for (let k = 0; k < yHat.length; k++) {
-              const diff = yHat[k] - yTrue[k];
-              L += 0.5 * diff * diff;
+            for (let k = 0; k < yVec.length; k++) {
+              const diff = dVec[k] - yVec[k];
+              Jp += 0.5 * diff * diff;
             }
           } else if (lossType === 'cross_entropy') {
-            if (yHat.length === 1) {
-              const rawP = yHat[0];
-              if (rawP <= 0 || rawP >= 1) {
-                warning = '交叉熵建议搭配 Sigmoid（1D）或 Softmax（多维），使输出位于 (0, 1) 概率区间。';
+            if (yVec.length === 1) {
+              const rawY = yVec[0];
+              if (rawY <= 0 || rawY >= 1) {
+                addWarn('输出 y 超出 (0, 1) 区间：已截断至 [10⁻⁷, 1−10⁻⁷] 套用公式，梯度可能失真或剧烈震荡。');
               }
-              const p = clamp(rawP, EPS, 1 - EPS);
-              const t = yTrue[0];
-              L = -(t * Math.log(p) + (1 - t) * Math.log(1 - p));
+              const d = dVec[0];
+              if (d < 0 || d > 1) {
+                addWarn('期望值 d 超出 [0, 1]：二元交叉熵期望 d ∈ [0, 1]。');
+              }
+              const yClamped = clamp(rawY, EPS, 1 - EPS);
+              Jp = -(d * Math.log(yClamped) + (1 - d) * Math.log(1 - yClamped));
             } else {
               let probSum = 0;
-              for (let k = 0; k < yHat.length; k++) {
-                const rawP = yHat[k];
-                if (rawP <= 0 || rawP > 1) {
-                  warning = '多维交叉熵建议在前面连接 Softmax 激活层以输出合法概率分布。';
-                }
-                probSum += rawP;
-                const p = clamp(rawP, EPS, 1);
-                L -= yTrue[k] * Math.log(p);
+              let desiredSum = 0;
+              let badProb = false;
+              let badDesired = false;
+              for (let k = 0; k < yVec.length; k++) {
+                const rawY = yVec[k];
+                if (rawY <= 0 || rawY > 1) badProb = true;
+                if (dVec[k] < 0) badDesired = true;
+                probSum += rawY;
+                desiredSum += dVec[k];
+                const yClamped = clamp(rawY, EPS, 1);
+                Jp -= dVec[k] * Math.log(yClamped);
               }
-              if (Math.abs(probSum - 1) > 0.05 && !warning) {
-                warning = '输出之和不等于 1，建议在多维交叉熵前接入 Softmax 层。';
+              if (badProb || Math.abs(probSum - 1) > 0.05) {
+                addWarn('输出 y 非合法概率分布（存在 ≤0/>1 分量或 Σy ≠ 1）：已截断套用公式，结果与梯度可能失真。');
+              }
+              if (badDesired || Math.abs(desiredSum - 1) > 0.05) {
+                addWarn('期望 d 非合法概率分布：多分类交叉熵期望各分量 dₖ ≥ 0 且 Σdₖ = 1（如 one-hot）。');
               }
             }
           }
 
-          sampleLosses[n] = L;
-          totalLoss += L;
+          sampleLosses[p] = Jp;
+          totalLoss += Jp;
         }
 
-        const batchLoss = totalLoss / N;
+        const warning = warnings.length > 0 ? warnings.join(' ') : null;
+        const batchLoss = totalLoss; // J = sum_{p=1}^P J_p
         node.runtime = {
           inputs: currentBatch,
-          targets,
+          targets: desiredList,
           sampleLosses,
           batchLoss,
           warning,
+          warnings,
           gradIn: null
         };
 
         return {
           analysis: info,
           predictions: currentBatch,
-          targets,
+          targets: desiredList,
           sampleLosses,
           batchLoss,
-          warning
+          warning,
+          warnings
         };
       }
     }
 
-    // No Loss node connected: still return predictions
     return {
       analysis: info,
       predictions: currentBatch,
-      targets: samples.map((s) => s.y.slice(0, info.outputDim)),
+      targets: samples.map((s) => (s.d || s.y || []).slice(0, info.outputDim)),
       sampleLosses: null,
       batchLoss: null,
-      warning: null
+      warning: null,
+      warnings: []
     };
   }
 
   /**
-   * Backward pass computing exact gradients ∂L/∂a, ∂L/∂z, ∂L/∂W, ∂L/∂b.
+   * Backward pass computing exact gradients ∇_y J_p, ∇_u J_p, ∇_W J = sum_p x_p (∇_u J_p)^T, ∇_b J = sum_p ∇_u J_p.
    */
   function backward(graph, samples, forwardResult) {
     if (!forwardResult || !forwardResult.analysis || !forwardResult.analysis.lossNode) {
@@ -491,37 +518,37 @@
 
     const info = forwardResult.analysis;
     const chain = info.chain;
-    const N = samples.length;
+    const P = samples.length;
     const lossNode = info.lossNode;
     const lossType = lossNode.lossType || 'half_sse';
     const lossRt = lossNode.runtime;
 
     if (!lossRt) return null;
 
-    // 1. Compute dL/d(yHat) for each sample at the Loss node
-    const lossGradIn = new Array(N);
-    for (let n = 0; n < N; n++) {
-      const yHat = lossRt.inputs[n];
-      const yTrue = lossRt.targets[n];
-      const g = new Array(yHat.length);
+    // 1. Compute ∇_y J_p at the Loss node
+    const lossGradIn = new Array(P);
+    for (let p = 0; p < P; p++) {
+      const yVec = lossRt.inputs[p];
+      const dVec = lossRt.targets[p];
+      const g = new Array(yVec.length);
 
       if (lossType === 'half_sse') {
-        for (let k = 0; k < yHat.length; k++) {
-          g[k] = yHat[k] - yTrue[k];
+        for (let k = 0; k < yVec.length; k++) {
+          g[k] = -(dVec[k] - yVec[k]);
         }
       } else if (lossType === 'cross_entropy') {
-        if (yHat.length === 1) {
-          const p = clamp(yHat[0], EPS, 1 - EPS);
-          const t = yTrue[0];
-          g[0] = -t / p + (1 - t) / (1 - p);
+        if (yVec.length === 1) {
+          const yClamped = clamp(yVec[0], EPS, 1 - EPS);
+          const d = dVec[0];
+          g[0] = -d / yClamped + (1 - d) / (1 - yClamped);
         } else {
-          for (let k = 0; k < yHat.length; k++) {
-            const p = clamp(yHat[k], EPS, 1);
-            g[k] = -yTrue[k] / p;
+          for (let k = 0; k < yVec.length; k++) {
+            const yClamped = clamp(yVec[k], EPS, 1);
+            g[k] = -dVec[k] / yClamped;
           }
         }
       }
-      lossGradIn[n] = g;
+      lossGradIn[p] = g;
     }
     lossRt.gradIn = lossGradIn;
 
@@ -543,88 +570,82 @@
 
       if (node.type === 'activation') {
         const act = node.activation || 'linear';
-        const gradIn = new Array(N);
+        const gradIn = new Array(P);
         const directlyBeforeCE = idx === lossIdx - 1 && lossType === 'cross_entropy';
 
-        for (let n = 0; n < N; n++) {
-          const a = rt.outputs[n];
-          const gOut = upstreamGrad[n];
-          const gIn = new Array(a.length);
+        for (let p = 0; p < P; p++) {
+          const y = rt.outputs[p];
+          const gOut = upstreamGrad[p];
+          const gIn = new Array(y.length);
 
           if (act === 'linear') {
-            for (let k = 0; k < a.length; k++) {
+            for (let k = 0; k < y.length; k++) {
               gIn[k] = gOut[k];
             }
           } else if (act === 'sigmoid') {
-            if (directlyBeforeCE && a.length === 1) {
-              // Exact analytical cancellation: dL/dz = a - y
-              gIn[0] = a[0] - lossRt.targets[n][0];
+            if (directlyBeforeCE && y.length === 1) {
+              // Exact cancellation: ∇_u J_p = -(d_p - y_p)
+              gIn[0] = -(lossRt.targets[p][0] - y[0]);
             } else {
-              for (let k = 0; k < a.length; k++) {
-                gIn[k] = gOut[k] * a[k] * (1 - a[k]);
+              for (let k = 0; k < y.length; k++) {
+                gIn[k] = gOut[k] * y[k] * (1 - y[k]);
               }
             }
           } else if (act === 'softmax') {
-            if (directlyBeforeCE && a.length >= 2) {
-              // Exact analytical cancellation for L = -sum(y_i * ln(a_i)):
-              // dL/dz_k = a_k * sum(y_i) - y_k
-              const yTrue = lossRt.targets[n];
-              let ySum = 0;
-              for (let i = 0; i < yTrue.length; i++) ySum += yTrue[i];
-              for (let k = 0; k < a.length; k++) {
-                gIn[k] = a[k] * ySum - yTrue[k];
+            if (directlyBeforeCE && y.length >= 2) {
+              // Exact cancellation: (∇_u J_p)_k = y_k * sum(d) - d_k
+              const dVec = lossRt.targets[p];
+              let dSum = 0;
+              for (let j = 0; j < dVec.length; j++) dSum += dVec[j];
+              for (let k = 0; k < y.length; k++) {
+                gIn[k] = y[k] * dSum - dVec[k];
               }
             } else {
-              // Exact general Softmax Jacobian-vector product:
-              // dL/dz_k = a_k * (dL/da_k - sum_i(dL/da_i * a_i))
               let dot = 0;
-              for (let i = 0; i < a.length; i++) {
-                dot += gOut[i] * a[i];
+              for (let j = 0; j < y.length; j++) {
+                dot += gOut[j] * y[j];
               }
-              for (let k = 0; k < a.length; k++) {
-                gIn[k] = a[k] * (gOut[k] - dot);
+              for (let k = 0; k < y.length; k++) {
+                gIn[k] = y[k] * (gOut[k] - dot);
               }
             }
           }
 
-          gradIn[n] = gIn;
+          gradIn[p] = gIn;
         }
 
         rt.gradIn = gradIn;
         upstreamGrad = gradIn;
       } else if (node.type === 'dense') {
-        const inDim = node.inDim;
-        const outDim = node.outDim;
-        const W = node.weights;
+        const inDim = node.inDim;   // n
+        const outDim = node.outDim; // K
+        const W = node.weights;     // n x K
 
-        const gradW = Array.from({ length: outDim }, () => new Array(inDim).fill(0));
+        // ∇_W J in R^{n x K}, ∇_b J in R^K (summed over p = 1..P)
+        const gradW = Array.from({ length: inDim }, () => new Array(outDim).fill(0));
         const gradB = new Array(outDim).fill(0);
-        const gradIn = new Array(N);
+        const gradIn = new Array(P);
 
-        for (let n = 0; n < N; n++) {
-          const x = rt.inputs[n];
-          const gOut = upstreamGrad[n];
+        for (let p = 0; p < P; p++) {
+          const x = rt.inputs[p];
+          const gU = upstreamGrad[p];
           const gX = new Array(inDim).fill(0);
 
-          for (let j = 0; j < outDim; j++) {
-            const gj = gOut[j];
-            gradB[j] += gj;
-            const wRow = W[j];
-            const gWRow = gradW[j];
-            for (let i = 0; i < inDim; i++) {
-              gWRow[i] += gj * x[i];
-              gX[i] += wRow[i] * gj;
-            }
+          for (let k = 0; k < outDim; k++) {
+            gradB[k] += gU[k];
           }
-          gradIn[n] = gX;
-        }
-
-        const invN = 1 / N;
-        for (let j = 0; j < outDim; j++) {
-          gradB[j] *= invN;
           for (let i = 0; i < inDim; i++) {
-            gradW[j][i] *= invN;
+            const wRow = W[i];
+            const gWRow = gradW[i];
+            const xi = x[i];
+            let sumX = 0;
+            for (let k = 0; k < outDim; k++) {
+              gWRow[k] += xi * gU[k];
+              sumX += wRow[k] * gU[k];
+            }
+            gX[i] = sumX;
           }
+          gradIn[p] = gX;
         }
 
         node.gradW = gradW;
@@ -641,30 +662,33 @@
   }
 
   /**
-   * Gradient descent parameter update: W <- W - lr * gradW, b <- b - lr * gradB
+   * Gradient descent update: ΔW = -α ∇_W J, Δb = -α ∇_b J
    */
-  function updateWeights(graph, lr, analysis) {
+  function updateWeights(graph, alpha, analysis) {
     const info = analysis || analyzeGraph(graph);
-    const safeLr = Number.isFinite(lr) ? lr : 0.1;
+    const safeAlpha = Number.isFinite(alpha) ? alpha : 0.1;
     let updatedCount = 0;
 
     for (const node of info.denseNodes) {
       if (!node.gradW || !node.gradB) continue;
-      const outDim = node.outDim;
       const inDim = node.inDim;
-      const deltaW = Array.from({ length: outDim }, () => new Array(inDim).fill(0));
+      const outDim = node.outDim;
+      const deltaW = Array.from({ length: inDim }, () => new Array(outDim).fill(0));
       const deltaB = new Array(outDim).fill(0);
 
-      for (let j = 0; j < outDim; j++) {
-        const db = -safeLr * node.gradB[j];
-        deltaB[j] = db;
-        node.biases[j] += db;
-        for (let i = 0; i < inDim; i++) {
-          const dw = -safeLr * node.gradW[j][i];
-          deltaW[j][i] = dw;
-          node.weights[j][i] += dw;
+      for (let i = 0; i < inDim; i++) {
+        for (let k = 0; k < outDim; k++) {
+          const dw = -safeAlpha * node.gradW[i][k];
+          deltaW[i][k] = dw;
+          node.weights[i][k] += dw;
         }
       }
+      for (let k = 0; k < outDim; k++) {
+        const db = -safeAlpha * node.gradB[k];
+        deltaB[k] = db;
+        node.biases[k] += db;
+      }
+
       node.deltaW = deltaW;
       node.deltaB = deltaB;
       updatedCount++;
@@ -686,18 +710,17 @@
       if (node.type === 'loss') break;
 
       if (node.type === 'dense') {
-        const outDim = node.outDim;
         const inDim = node.inDim;
-        const W = node.weights;
+        const outDim = node.outDim;
+        const W = node.weights; // n x K
         const b = node.biases;
         const next = new Array(outDim);
-        for (let j = 0; j < outDim; j++) {
-          let sum = b[j];
-          const row = W[j];
+        for (let k = 0; k < outDim; k++) {
+          let sum = b[k];
           for (let i = 0; i < inDim; i++) {
-            sum += row[i] * cur[i];
+            sum += W[i][k] * cur[i];
           }
-          next[j] = sum;
+          next[k] = sum;
         }
         cur = next;
       } else if (node.type === 'activation') {

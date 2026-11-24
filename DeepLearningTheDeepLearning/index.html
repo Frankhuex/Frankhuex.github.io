@@ -3,143 +3,168 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="交互式可视化神经网络教学模拟器：拖拽拼装模块、实时查看神经元连接权重、单步前向与反向传播、1D 曲线与 2D 空间曲面可视化。">
-  <title>DeepLearning · 可视化神经网络教学模拟器</title>
+  <meta name="description" content="DeepLearningTheDeepLearning：交互式可视化神经网络教学模拟器，拖拽拼装模块、实时查看神经元连接权重、前向与反向传播及高维投影曲面可视化。">
+  <title>DeepLearningTheDeepLearning</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="styles.css">
   <!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"dc0311d6f7ef4c5092635a749c89f8df"}'></script><!-- End Cloudflare Web Analytics -->
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Control Bar -->
-    <header class="topbar">
-      <div class="topbar-left">
-        <a class="brand" href="../#code" title="返回主页">
-          <span class="brand-mark" aria-hidden="true">NN</span>
-          <span class="brand-text">
-            <strong>DeepLearning</strong>
-            <small>神经网络教学模拟器</small>
-          </span>
-        </a>
-
-        <div class="preset-control">
-          <label for="presetSelect">教学模板</label>
-          <select id="presetSelect" aria-label="选择教学模板"></select>
-        </div>
-      </div>
-
-      <div class="topbar-center">
-        <div class="step-pipeline" role="group" aria-label="分步教学控制">
-          <button id="btnForward" class="btn btn-step" type="button" title="计算所有层输出与损失值">
-            <span class="step-badge">1</span>前向传播
-          </button>
-          <span class="step-arrow" aria-hidden="true">→</span>
-          <button id="btnBackward" class="btn btn-step" type="button" title="反向计算各层与权重梯度 ∂L/∂W">
-            <span class="step-badge">2</span>反向传播
-          </button>
-          <span class="step-arrow" aria-hidden="true">→</span>
-          <button id="btnUpdate" class="btn btn-step" type="button" title="按学习率更新所有权重与偏置">
-            <span class="step-badge">3</span>更新权重
-          </button>
-        </div>
-
-        <div class="topbar-divider" aria-hidden="true"></div>
-
-        <div class="train-controls" role="group" aria-label="连续训练控制">
-          <button id="btnTrainStep" class="btn btn-secondary" type="button" title="一次完成前向+反向+权重更新">单步训练</button>
-          <button id="btnAutoTrain" class="btn btn-primary" type="button" title="开始或暂停自动训练">▶ 自动训练</button>
-          <button id="btnResetWeights" class="btn btn-ghost" type="button" title="重新随机初始化所有权重和偏置">重置权重</button>
-        </div>
-      </div>
-
-      <div class="topbar-right">
-        <label class="lr-control" title="梯度下降学习率 η">
-          <span>学习率 η</span>
-          <input id="lrInput" type="number" min="0.0001" max="10" step="0.05" value="0.5">
-        </label>
-        <div class="stat-pill" title="已完成权重更新次数">
-          <span>Epoch</span>
-          <strong id="statEpoch">0</strong>
-        </div>
-        <div class="stat-pill stat-loss" title="当前批量平均损失值">
-          <span>Loss</span>
-          <strong id="statLoss">—</strong>
-        </div>
-      </div>
-    </header>
-
-    <!-- Main 3-column Studio Workspace -->
     <main class="workspace">
-      <!-- Left Panel: Module Palette + Dataset -->
+      <!-- Left Panel: Brand + Presets + Module Palette + Training Data -->
       <aside class="panel panel-left">
-        <section class="panel-section palette-section">
-          <div class="section-header">
-            <h2>模块积木箱</h2>
-            <span class="hint-tag">拖入画布 / 点击添加</span>
+        <div class="sidebar-brand-wrap">
+          <a class="site-logo" href="../#code" target="_blank" rel="noopener noreferrer" title="返回主页">
+            <span class="logo-line logo-top">DeepLearning</span>
+            <span class="logo-line logo-mid">The</span>
+            <span class="logo-line logo-bot">DeepLearning</span>
+          </a>
+        </div>
+
+        <section class="panel-section preset-section">
+          <div class="project-name-row">
+            <span id="projectNameText" class="project-name-text" title="双击或点击编辑图标修改工程名称">Multilayer Perceptron (MLP)</span>
+            <button id="btnEditProjectName" class="project-name-edit-btn" type="button" aria-label="编辑工程名称" title="编辑工程名称">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11.6 2.4a1.6 1.6 0 0 1 2.26 2.26L5.6 12.92 2.5 13.7l.78-3.1 8.32-8.2z"></path>
+              </svg>
+            </button>
+            <input id="projectNameInput" class="project-name-input" type="text" maxlength="64" aria-label="工程名称" hidden>
           </div>
-          <div id="modulePalette" class="palette-grid">
-            <div class="palette-item" draggable="true" data-type="input">
-              <span class="palette-dot dot-input"></span>
-              <div class="palette-meta">
-                <strong>输入层 Input</strong>
-                <small>定义输入维度 x</small>
+          <div class="project-actions-row">
+            <button id="btnOpenPresetModal" class="btn btn-secondary" type="button">加载预设</button>
+            <button id="btnDownloadProject" class="btn btn-secondary" type="button">下载工程</button>
+            <button id="btnLoadProject" class="btn btn-secondary" type="button">加载工程</button>
+            <button id="btnOpenPromptModal" class="btn btn-secondary" type="button">提示词</button>
+            <input id="projectFileInput" type="file" accept=".json,application/json" hidden>
+          </div>
+        </section>
+
+        <section class="panel-section palette-section" data-collapsible="palette">
+          <div class="section-header section-toggle" role="button" tabindex="0" aria-expanded="true">
+            <h2>模块积木箱</h2>
+            <span class="section-chevron" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 6 8 10.5 12.5 6"></polyline>
+              </svg>
+            </span>
+          </div>
+          <div id="modulePalette" class="palette-categories">
+            <div class="palette-group">
+              <div class="palette-group-title">基础层</div>
+              <div class="palette-grid">
+                <div class="palette-item" draggable="true" data-type="input">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-input"></span>
+                    <strong>输入层</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\mathbf{x} \in \mathbb{R}^n" data-fallback="<b>x</b> ∈ ℝⁿ"></span>
+                </div>
+                <div class="palette-item" draggable="true" data-type="dense">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-dense"></span>
+                    <strong>全连接层</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\mathbf{u} = W^\top\mathbf{x} + \mathbf{b}" data-fallback="<b>u</b> = Wᵀ<b>x</b> + <b>b</b>"></span>
+                </div>
               </div>
             </div>
-            <div class="palette-item" draggable="true" data-type="dense">
-              <span class="palette-dot dot-dense"></span>
-              <div class="palette-meta">
-                <strong>全连接层 Dense</strong>
-                <small>z = Wx + b · 实时权重</small>
+
+            <div class="palette-group">
+              <div class="palette-group-title">激活函数</div>
+              <div class="palette-grid palette-grid-3">
+                <div class="palette-item" draggable="true" data-type="activation" data-activation="linear">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-activation"></span>
+                    <strong>Linear</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="y = u" data-fallback="y = u"></span>
+                </div>
+                <div class="palette-item" draggable="true" data-type="activation" data-activation="sigmoid">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-activation"></span>
+                    <strong>Sigmoid</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\frac{1}{1+e^{-u}}" data-fallback="1/(1+e⁻ᵘ)"></span>
+                </div>
+                <div class="palette-item" draggable="true" data-type="activation" data-activation="softmax">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-activation"></span>
+                    <strong>Softmax</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\frac{e^{u_k}}{\sum e^{u_j}}" data-fallback="eᵘᵏ/Σeᵘʲ"></span>
+                </div>
               </div>
             </div>
-            <div class="palette-item" draggable="true" data-type="activation" data-activation="linear">
-              <span class="palette-dot dot-activation"></span>
-              <div class="palette-meta">
-                <strong>Linear 激活</strong>
-                <small>a = z (恒等映射)</small>
-              </div>
-            </div>
-            <div class="palette-item" draggable="true" data-type="activation" data-activation="sigmoid">
-              <span class="palette-dot dot-activation"></span>
-              <div class="palette-meta">
-                <strong>Sigmoid 激活</strong>
-                <small>a = 1 / (1 + e⁻ᶻ)</small>
-              </div>
-            </div>
-            <div class="palette-item" draggable="true" data-type="activation" data-activation="softmax">
-              <span class="palette-dot dot-activation"></span>
-              <div class="palette-meta">
-                <strong>Softmax 激活</strong>
-                <small>归一化概率分布</small>
-              </div>
-            </div>
-            <div class="palette-item" draggable="true" data-type="loss" data-loss="half_sse">
-              <span class="palette-dot dot-loss"></span>
-              <div class="palette-meta">
-                <strong>损失函数 Loss</strong>
-                <small>½ 平方和 / 交叉熵</small>
+
+            <div class="palette-group">
+              <div class="palette-group-title">损失函数</div>
+              <div class="palette-grid">
+                <div class="palette-item" draggable="true" data-type="loss" data-loss="half_sse">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-loss"></span>
+                    <strong>平方和 SE</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\tfrac{1}{2}\|\mathbf{d}-\mathbf{y}\|_2^2" data-fallback="½‖<b>d</b>−<b>y</b>‖²"></span>
+                </div>
+                <div class="palette-item" draggable="true" data-type="loss" data-loss="cross_entropy">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-loss"></span>
+                    <strong>交叉熵 CE</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="-\sum d_k \ln y_k" data-fallback="−Σ dₖ ln yₖ"></span>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section class="panel-section data-section">
-          <div class="section-header">
-            <div>
-              <h2>输入数据</h2>
-              <span id="dataSummary" class="subtle-text">0 条样本</span>
+        <section class="panel-section data-section" data-collapsible="data">
+          <div class="section-header section-toggle" role="button" tabindex="0" aria-expanded="true">
+            <h2>训练数据</h2>
+            <span class="section-chevron" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 6 8 10.5 12.5 6"></polyline>
+              </svg>
+            </span>
+          </div>
+
+          <div class="data-stats">
+            <div class="data-stat-row">
+              <strong>样本数</strong>
+              <span id="dataCountVal">0</span>
             </div>
-            <div class="section-actions">
-              <button id="btnAddSample" class="btn-mini" type="button" title="新增一行数据">＋ 加一条</button>
-              <button id="btnBatchImport" class="btn-mini" type="button" title="批量输入或粘贴 CSV 数据">批量粘贴</button>
-              <button id="btnClearSamples" class="btn-mini btn-mini-danger" type="button" title="清空为单条默认数据">单条</button>
+            <div class="data-stat-row">
+              <strong>维度映射</strong>
+              <span id="dataDimMapVal">2→1</span>
+            </div>
+            <div class="data-stat-row data-lr-row">
+              <label for="lrInput"><strong>学习率 α</strong></label>
+              <input id="lrInput" class="lr-inline-input" type="number" min="0.0001" max="10" step="0.05" value="0.45">
+            </div>
+            <div class="data-stat-row data-sgd-row">
+              <label class="sgd-toggle" title="勾选后每条数据旁显示单样本前向、反向、更新按钮">
+                <input id="toggleSgdMode" type="checkbox">
+                <span>SGD</span>
+              </label>
             </div>
           </div>
-          <p class="data-tip">点击某一行可在网络图中查看该样本的实时神经元数值；训练时自动对当前全部样本求平均梯度。</p>
+
+          <div class="data-actions-row">
+            <button id="btnAddSample" class="btn-mini" type="button">＋ 加一条</button>
+            <button id="btnBatchImport" class="btn-mini" type="button">批量粘贴</button>
+            <button id="btnClearSamples" class="btn-mini btn-mini-danger" type="button">清空</button>
+          </div>
+
           <div class="data-table-wrap">
-            <table id="dataTable" class="data-table">
-              <thead></thead>
-              <tbody></tbody>
-            </table>
+            <div class="data-table-scroll">
+              <table id="dataTable" class="data-table">
+                <thead></thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
         </section>
       </aside>
@@ -148,9 +173,25 @@
       <section class="panel panel-canvas">
         <div class="canvas-toolbar">
           <div class="canvas-toolbar-left">
-            <span id="networkStatusBadge" class="status-badge status-ok">网络就绪</span>
-            <span id="pipelineStageBadge" class="stage-badge">等待前向传播</span>
+            <div class="step-pipeline" role="group" aria-label="分步教学控制">
+              <span class="pipeline-label">开始GD</span>
+              <button id="btnForward" class="btn btn-step step-fwd" type="button" title="计算所有层输出与损失值">
+                <span class="step-badge">1</span>前向传播
+              </button>
+              <span class="step-arrow" aria-hidden="true">→</span>
+              <button id="btnBackward" class="btn btn-step step-bwd" type="button" title="反向计算各层与权重梯度 ∇W J">
+                <span class="step-badge">2</span>反向传播
+              </button>
+              <span class="step-arrow" aria-hidden="true">→</span>
+              <button id="btnUpdate" class="btn btn-step step-upd" type="button" title="按学习率更新所有权重与偏置">
+                <span class="step-badge">3</span>更新权重
+              </button>
+              <button id="btnAutoTrain" class="btn btn-step step-auto" type="button" title="持续迭代执行 GD 训练">
+                持续更新
+              </button>
+            </div>
           </div>
+
           <div class="canvas-toolbar-right">
             <label class="toggle-chip" title="在全连接层连线上显示实时权重数值">
               <input id="toggleWeightLabels" type="checkbox" checked>
@@ -160,8 +201,8 @@
               <input id="toggleGradLabels" type="checkbox" checked>
               <span>梯度信息</span>
             </label>
-            <button id="btnAutoLayout" class="btn-mini" type="button" title="自动水平排列模块">整理布局</button>
-            <button id="btnFitView" class="btn-mini" type="button" title="缩放并居中显示全部模块">居中适应</button>
+            <button id="btnAutoLayout" class="btn-mini" type="button">整理布局</button>
+            <button id="btnFitView" class="btn-mini" type="button">居中适应</button>
             <button id="btnZoomOut" class="btn-mini" type="button" title="缩小">−</button>
             <span id="zoomReadout" class="zoom-readout">100%</span>
             <button id="btnZoomIn" class="btn-mini" type="button" title="放大">＋</button>
@@ -170,58 +211,95 @@
 
         <div id="graphViewport" class="graph-viewport" tabindex="0" aria-label="神经网络拼装画布">
           <div id="graphStage" class="graph-stage">
-            <svg id="graphEdgesSvg" class="graph-edges-svg" width="4000" height="3000" aria-hidden="true"></svg>
+            <svg id="graphEdgesSvg" class="graph-edges-svg" width="1" height="1" aria-hidden="true"></svg>
             <div id="graphNodesLayer" class="graph-nodes-layer"></div>
           </div>
           <div id="weightTooltip" class="weight-tooltip" hidden></div>
           <div class="canvas-legend">
             <span><i class="legend-swatch swatch-pos"></i>正权重 (w &gt; 0)</span>
             <span><i class="legend-swatch swatch-neg"></i>负权重 (w &lt; 0)</span>
-            <span><i class="legend-swatch swatch-grad"></i>反向梯度 (∂L/∂w)</span>
-            <span class="legend-hint">拖动端口圆点连线 · 点击连线可断开 · 拖空白处平移 · 滚轮缩放</span>
+            <span><i class="legend-swatch swatch-grad"></i>反向梯度 (∇J)</span>
           </div>
         </div>
       </section>
 
-      <!-- Right Panel: Function Visualizer + Module Inspector -->
+      <!-- Right Panel: Function Visualizer + Loss Chart + Module Inspector -->
       <aside class="panel panel-right">
-        <section class="panel-section viz-section">
-          <div class="section-header">
-            <div>
-              <h2>输入-输出函数可视化</h2>
-              <span id="vizModeDesc" class="subtle-text">平面坐标系 y = f(x)</span>
-            </div>
-            <div class="section-actions">
-              <div id="vizViewSwitch" class="segmented" hidden>
-                <button class="seg-btn active" data-viz-view="3d" type="button">3D 曲面</button>
-                <button class="seg-btn" data-viz-view="2d" type="button">俯视热力</button>
+        <section class="panel-section viz-section" data-collapsible="viz">
+          <div class="section-header section-toggle" role="button" tabindex="0" aria-expanded="true">
+            <h2>函数可视化</h2>
+            <span class="section-chevron" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 6 8 10.5 12.5 6"></polyline>
+              </svg>
+            </span>
+          </div>
+
+          <div class="viz-control-row">
+            <span class="viz-row-label">投影为</span>
+            <div class="viz-row-controls">
+              <div id="vizDimSwitch" class="segmented" role="group" aria-label="投影维度切换">
+                <button class="seg-btn active" data-viz-dim="2" type="button">2→1</button>
+                <button class="seg-btn" data-viz-dim="1" type="button">1→1</button>
               </div>
-              <button id="btnResetCamera" class="btn-mini" type="button" hidden title="重置 3D 视角">重置视角</button>
             </div>
+          </div>
+
+          <div id="vizAxisRow" class="viz-control-row">
+            <span class="viz-row-label">采用维度</span>
+            <div id="vizAxisSelectors" class="proj-selectors"></div>
           </div>
 
           <div class="viz-canvas-wrap">
-            <canvas id="vizCanvas" width="420" height="300" aria-label="神经网络函数可视化坐标系"></canvas>
-            <div id="vizOverlayHint" class="viz-overlay-hint"></div>
+            <canvas id="vizCanvas" width="420" height="270" aria-label="神经网络函数可视化坐标系"></canvas>
+            <div class="viz-canvas-overlay viz-overlay-left">
+              <button id="btnResetCamera" class="btn-mini" type="button" hidden title="重置 3D 视角">重置视角</button>
+            </div>
+            <div class="viz-canvas-overlay viz-overlay-right">
+              <div id="vizViewSwitch" class="segmented" hidden>
+                <button class="seg-btn active" data-viz-view="3d" type="button">3D</button>
+                <button class="seg-btn" data-viz-view="2d" type="button">热力</button>
+              </div>
+            </div>
           </div>
 
-          <div class="viz-footer">
-            <div class="loss-chart-wrap">
-              <div class="loss-chart-header">
-                <span>Loss 收敛曲线</span>
-                <span id="lossTrendText" class="subtle-text">—</span>
-              </div>
-              <canvas id="lossCanvas" width="400" height="72" aria-label="损失函数历史曲线"></canvas>
+          <div id="vizProjectionPanel" class="viz-projection-panel" hidden>
+            <div class="proj-subblock">
+              <div class="proj-subtitle">其余维度值</div>
+              <div id="vizOtherDimsForm" class="proj-form"></div>
+            </div>
+            <div id="vizSlicePickerWrap" class="proj-picker-wrap" hidden>
+              <div class="proj-subtitle">快捷取点</div>
+              <canvas id="slicePickerCanvas" width="380" height="52" aria-label="其他维度选点控件"></canvas>
             </div>
           </div>
         </section>
 
-        <section class="panel-section inspector-section">
-          <div class="section-header">
-            <div>
-              <h2 id="inspectorTitle">模块检查器</h2>
+        <section class="panel-section loss-section" data-collapsible="loss">
+          <div class="section-header section-toggle" role="button" tabindex="0" aria-expanded="true">
+            <h2>Loss 曲线 J</h2>
+            <span class="section-chevron" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 6 8 10.5 12.5 6"></polyline>
+              </svg>
+            </span>
+          </div>
+          <div class="loss-chart-wrap">
+            <canvas id="lossCanvas" width="400" height="86" aria-label="损失函数历史曲线"></canvas>
+          </div>
+        </section>
+
+        <section class="panel-section inspector-section" data-collapsible="inspector">
+          <div class="section-header section-toggle" role="button" tabindex="0" aria-expanded="true">
+            <div class="section-header-title-wrap">
+              <h2 id="inspectorTitle">积木详解</h2>
               <span id="inspectorSubtitle" class="subtle-text">点击画布中的任意模块查看详情</span>
             </div>
+            <span class="section-chevron" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 6 8 10.5 12.5 6"></polyline>
+              </svg>
+            </span>
           </div>
           <div id="inspectorBody" class="inspector-body"></div>
         </section>
@@ -229,15 +307,53 @@
     </main>
   </div>
 
+  <!-- Preset Picker Modal -->
+  <div id="presetModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog preset-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="presetModalTitle">
+      <div class="modal-header">
+        <h3 id="presetModalTitle">选择教学预设</h3>
+        <button id="btnClosePresetModal" class="modal-close-btn" type="button" aria-label="关闭" title="关闭">×</button>
+      </div>
+      <div id="presetModalList" class="modal-body preset-modal-list"></div>
+    </div>
+  </div>
+
+  <!-- AI Prompt Modal -->
+  <div id="promptModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog prompt-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="promptModalTitle">
+      <div class="modal-header">
+        <h3 id="promptModalTitle">AI 工程提示词</h3>
+        <button id="btnClosePromptModal" class="modal-close-btn" type="button" aria-label="关闭" title="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="subtle-text prompt-modal-help">输入希望 AI 创建或修改的网络结构、参数与训练数据需求；点击「复制提示词」会自动融合工程 JSON 规范模板，要求 AI 输出纯 JSON 文本。</p>
+        <label class="prompt-include-toggle">
+          <input id="toggleIncludeProjectJson" type="checkbox" checked>
+          <span>附带当前工程 JSON（用于在此基础上编辑或作为参考）</span>
+        </label>
+        <textarea id="aiPromptInput" rows="7" placeholder="例如：帮我把当前网络改成 2→3→2 的结构，使用 Sigmoid 激活与平方和 SE 损失，并生成 6 条平滑的二维回归训练样本；或者：新建一个 3 输入 3 分类的 Softmax 网络..."></textarea>
+        <details id="promptPreviewDetails" class="prompt-preview-details">
+          <summary>查看融合后的完整提示词模板</summary>
+          <pre id="promptPreviewCode" class="prompt-preview-code"></pre>
+        </details>
+      </div>
+      <div class="modal-footer">
+        <button id="btnClearPromptInput" class="btn btn-ghost" type="button">清空内容</button>
+        <button id="btnDownloadPromptJson" class="btn btn-secondary" type="button">下载JSON</button>
+        <button id="btnCopyPrompt" class="btn btn-primary" type="button">复制提示词</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Batch CSV Import Modal -->
   <div id="batchModal" class="modal-backdrop" hidden>
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
       <div class="modal-header">
         <h3 id="batchModalTitle">批量输入数据 (CSV / 空格分隔)</h3>
-        <button id="btnCloseBatchModal" class="btn-mini" type="button">关闭</button>
+        <button id="btnCloseBatchModal" class="modal-close-btn" type="button" aria-label="关闭" title="关闭">×</button>
       </div>
       <div class="modal-body">
-        <p id="batchModalHelp" class="subtle-text">每行一条样本，前几列为输入 x，后几列为目标值 y，用逗号或空格分隔。</p>
+        <p id="batchModalHelp" class="subtle-text">每行一条样本，前几列为输入 x，后几列为期望 d，用逗号或空格分隔。</p>
         <textarea id="batchTextarea" rows="8" spellcheck="false" placeholder="0, 0, 0&#10;0, 1, 1&#10;1, 0, 1&#10;1, 1, 0"></textarea>
         <p id="batchModalError" class="error-text" hidden></p>
       </div>
@@ -248,8 +364,11 @@
     </div>
   </div>
 
+  <div id="projectToast" class="project-toast" role="status" aria-live="polite" hidden></div>
+
   <script defer src="engine.js"></script>
   <script defer src="presets.js"></script>
+  <script defer src="project.js"></script>
   <script defer src="visualizer.js"></script>
   <script defer src="graph-ui.js"></script>
   <script defer src="app.js"></script>

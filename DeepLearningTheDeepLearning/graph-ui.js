@@ -42,16 +42,26 @@
     return { width, color, solid };
   }
 
+  const SUP_MAP = {
+    '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+    '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+    '+': '⁺', '-': '⁻', '(': '⁽', ')': '⁾', '×': 'ˣ'
+  };
+
+  function toSup(val) {
+    return String(val).replace(/[0-9+\-()×]/g, (ch) => SUP_MAP[ch] || ch);
+  }
+
   function getNodeWidth(node) {
-    if (node.type === 'dense') return 262;
-    if (node.type === 'loss') return 188;
-    if (node.type === 'activation') return 162;
-    return 154;
+    if (node.type === 'dense') return 284;
+    if (node.type === 'loss') return 238;
+    if (node.type === 'activation') return 230;
+    return 206;
   }
 
   function getDenseSvgHeight(inDim, outDim) {
-    const rows = Math.max(inDim, outDim, 1);
-    return Math.max(76, rows * 44 + 14);
+    const rows = Math.max(inDim + 1, outDim, 1);
+    return Math.max(88, rows * 44 + 14);
   }
 
   function getListSvgHeight(count) {
@@ -85,14 +95,44 @@
     let panState = null;
     let nodeDragState = null;
     let wireDragState = null;
+    let crispZoomTimer = null;
 
-    function applyTransform() {
-      stage.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-      viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
-      const gridStep = Math.max(10, 22 * view.scale);
+    function applyTransform(isInteractiveZoom) {
+      const tx = Math.round(view.x);
+      const ty = Math.round(view.y);
+      const sc = Math.round(view.scale * 1000) / 1000;
+
+      if (isInteractiveZoom) {
+        stage.style.willChange = 'transform';
+        stage.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${sc})`;
+        if (crispZoomTimer) clearTimeout(crispZoomTimer);
+        crispZoomTimer = setTimeout(() => {
+          crispZoomTimer = null;
+          stage.style.willChange = 'auto';
+          stage.style.transform = `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px) scale(${Math.round(view.scale * 1000) / 1000})`;
+          // Force crisp vector re-rasterization of node layers after scale change
+          for (const rec of nodeDomMap.values()) {
+            rec.el.style.transform = 'translateZ(0)';
+          }
+          void stage.offsetHeight;
+          for (const rec of nodeDomMap.values()) {
+            rec.el.style.transform = '';
+          }
+        }, 120);
+      } else {
+        if (crispZoomTimer) {
+          clearTimeout(crispZoomTimer);
+          crispZoomTimer = null;
+        }
+        stage.style.willChange = 'auto';
+        stage.style.transform = `translate(${tx}px, ${ty}px) scale(${sc})`;
+      }
+
+      viewport.style.backgroundPosition = `${tx}px ${ty}px`;
+      const gridStep = Math.max(10, 22 * sc);
       viewport.style.backgroundSize = `${gridStep}px ${gridStep}px`;
       if (zoomReadout) {
-        zoomReadout.textContent = `${Math.round(view.scale * 100)}%`;
+        zoomReadout.textContent = `${Math.round(sc * 100)}%`;
       }
     }
 
@@ -173,8 +213,14 @@
         viewport.classList.remove('is-panning');
       }
       if (nodeDragState) {
+        const moved =
+          nodeDragState.node.x !== nodeDragState.originX ||
+          nodeDragState.node.y !== nodeDragState.originY;
         nodeDragState.el.classList.remove('is-dragging');
         nodeDragState = null;
+        if (moved && typeof callbacks.onLayoutChanged === 'function') {
+          callbacks.onLayoutChanged();
+        }
       }
       if (wireDragState) {
         // Check if released over a compatible port
@@ -212,7 +258,7 @@
         view.x = mx - ((mx - view.x) / oldScale) * newScale;
         view.y = my - ((my - view.y) / oldScale) * newScale;
         view.scale = newScale;
-        applyTransform();
+        applyTransform(true);
       },
       { passive: false }
     );
@@ -302,8 +348,8 @@
 
     function getEdgeDimLabel(fromNode) {
       if (!fromNode) return '';
-      if (fromNode.type === 'dense') return `${fromNode.outDim}D`;
-      return `${fromNode.dim || 1}D`;
+      if (fromNode.type === 'dense') return `${fromNode.outDim}`;
+      return `${fromNode.dim || 1}`;
     }
 
     function renderEdges() {
@@ -419,17 +465,19 @@
     function buildDenseSvg(node) {
       const inDim = node.inDim || 1;
       const outDim = node.outDim || 1;
-      const w = 240;
+      const totalLeft = inDim + 1; // inDim inputs + 1 constant bias node ("1")
+      const w = 248;
       const h = getDenseSvgHeight(inDim, outDim);
       const svg = svgEl('svg', { class: 'nn-internal-svg', viewBox: `0 0 ${w} ${h}`, height: h });
 
       const xLeft = 24;
-      const xRight = 196;
-      const inYs = [];
+      const xRight = 204;
+      const leftYs = [];
       const outYs = [];
-      for (let i = 0; i < inDim; i++) {
-        inYs.push((h / (inDim + 1)) * (i + 1));
+      for (let i = 0; i < totalLeft; i++) {
+        leftYs.push((h / (totalLeft + 1)) * (i + 1));
       }
+      const biasY = leftYs[inDim];
       for (let j = 0; j < outDim; j++) {
         outYs.push((h / (outDim + 1)) * (j + 1));
       }
@@ -443,19 +491,36 @@
 
       const refs = {
         weights: [], // [j][i]
+        biases: [],  // [j]
         inNeurons: [],
         outNeurons: []
       };
 
-      const totalEdges = inDim * outDim;
-      const allowInlineLabels = showWeightLabels && totalEdges <= 24;
+      const totalEdges = totalLeft * outDim;
+      const allowInlineLabels = showWeightLabels && totalEdges <= 28;
 
-      for (let j = 0; j < outDim; j++) {
+      function computeLabelT(leftIdx, outIdx) {
+        if (totalLeft > 1 && outDim > 1) {
+          const fracL = leftIdx / (totalLeft - 1);
+          const fracJ = outIdx / (outDim - 1);
+          return clamp(0.22 + fracL * 0.4 + fracJ * 0.16, 0.2, 0.8);
+        }
+        if (outDim > 1) {
+          return 0.48 + (outIdx % 2 === 0 ? -1 : 1) * 0.08;
+        }
+        if (totalLeft > 1) {
+          return 0.48 + (leftIdx % 2 === 0 ? -1 : 1) * 0.08;
+        }
+        return 0.5;
+      }
+
+      // Weight edges W[i][k] (shape n x K: input i -> neuron k)
+      for (let i = 0; i < inDim; i++) {
         const rowRefs = [];
-        for (let i = 0; i < inDim; i++) {
-          const y1 = inYs[i];
-          const y2 = outYs[j];
-          const val = node.weights && node.weights[j] ? node.weights[j][i] : 0;
+        for (let k = 0; k < outDim; k++) {
+          const y1 = leftYs[i];
+          const y2 = outYs[k];
+          const val = node.weights && node.weights[i] ? node.weights[i][k] : 0;
           const st = weightStyle(val);
 
           const eg = svgEl('g', { class: 'weight-edge-group' });
@@ -481,22 +546,13 @@
           eg.appendChild(line);
           edgesLayer.appendChild(eg);
 
-          // Staggered label placement along segment to minimize overlap on crossing edges
           let pillRect = null;
           let pillText = null;
+          let auxGroup = null;
+          let auxRect = null;
+          let auxText = null;
           if (allowInlineLabels) {
-            let t = 0.5;
-            if (inDim > 1 && outDim > 1) {
-              const fracI = i / (inDim - 1);
-              const fracJ = j / (outDim - 1);
-              // Spread horizontally by input index and slightly offset by output index
-              t = clamp(0.24 + fracI * 0.36 + fracJ * 0.16, 0.22, 0.78);
-            } else if (outDim > 1) {
-              t = 0.48 + ((j % 2 === 0 ? -1 : 1) * 0.08);
-            } else if (inDim > 1) {
-              t = 0.48 + ((i % 2 === 0 ? -1 : 1) * 0.08);
-            }
-
+            const t = computeLabelT(i, k);
             const lx = xLeft + 14 + (xRight - xLeft - 28) * t;
             const ly = y1 + (y2 - y1) * t;
 
@@ -522,20 +578,129 @@
             pillText.textContent = fmtSigned(val, 2);
             lg.appendChild(pillRect);
             lg.appendChild(pillText);
-            labelsLayer.appendChild(lg);
 
-            bindWeightHover(lg, node, j, i);
+            auxGroup = svgEl('g', { style: 'display:none' });
+            auxRect = svgEl('rect', {
+              x: -21,
+              y: 8.5,
+              width: 42,
+              height: 12.5,
+              rx: 3,
+              class: 'edge-aux-rect'
+            });
+            auxText = svgEl('text', {
+              x: 0,
+              y: 14.9,
+              class: 'edge-aux-text'
+            });
+            auxGroup.appendChild(auxRect);
+            auxGroup.appendChild(auxText);
+            lg.appendChild(auxGroup);
+
+            labelsLayer.appendChild(lg);
+            bindWeightHover(lg, node, i, k);
           }
 
-          bindWeightHover(eg, node, j, i);
-          rowRefs.push({ line, pillRect, pillText });
+          bindWeightHover(eg, node, i, k);
+          rowRefs.push({ line, pillRect, pillText, auxGroup, auxRect, auxText });
         }
         refs.weights.push(rowRefs);
       }
 
+      // Bias edges (from constant "1" node to every output neuron 0..outDim-1)
+      for (let j = 0; j < outDim; j++) {
+        const y1 = biasY;
+        const y2 = outYs[j];
+        const bVal = node.biases ? node.biases[j] : 0;
+        const st = weightStyle(bVal);
+
+        const eg = svgEl('g', { class: 'weight-edge-group' });
+        const hitLine = svgEl('line', {
+          x1: xLeft + 14,
+          y1,
+          x2: xRight - 14,
+          y2,
+          stroke: 'transparent',
+          'stroke-width': 11
+        });
+        const line = svgEl('line', {
+          x1: xLeft + 14,
+          y1,
+          x2: xRight - 14,
+          y2,
+          class: 'weight-line',
+          stroke: st.color,
+          'stroke-width': st.width.toFixed(2),
+          'stroke-dasharray': '5 3',
+          'stroke-linecap': 'round'
+        });
+        eg.appendChild(hitLine);
+        eg.appendChild(line);
+        edgesLayer.appendChild(eg);
+
+        let pillRect = null;
+        let pillText = null;
+        let auxGroup = null;
+        let auxRect = null;
+        let auxText = null;
+        if (allowInlineLabels) {
+          const t = computeLabelT(inDim, j);
+          const lx = xLeft + 14 + (xRight - xLeft - 28) * t;
+          const ly = y1 + (y2 - y1) * t;
+
+          const lg = svgEl('g', {
+            class: 'weight-edge-group',
+            transform: `translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`
+          });
+          pillRect = svgEl('rect', {
+            x: -18,
+            y: -7.5,
+            width: 36,
+            height: 15,
+            rx: 4,
+            class: 'weight-label-pill',
+            stroke: st.solid,
+            'stroke-dasharray': '3 1.5'
+          });
+          pillText = svgEl('text', {
+            x: 0,
+            y: 0.2,
+            class: 'weight-label-text',
+            fill: bVal >= 0 ? '#bae6fd' : '#fecdd3'
+          });
+          pillText.textContent = fmtSigned(bVal, 2);
+          lg.appendChild(pillRect);
+          lg.appendChild(pillText);
+
+          auxGroup = svgEl('g', { style: 'display:none' });
+          auxRect = svgEl('rect', {
+            x: -21,
+            y: 8.5,
+            width: 42,
+            height: 12.5,
+            rx: 3,
+            class: 'edge-aux-rect'
+          });
+          auxText = svgEl('text', {
+            x: 0,
+            y: 14.9,
+            class: 'edge-aux-text'
+          });
+          auxGroup.appendChild(auxRect);
+          auxGroup.appendChild(auxText);
+          lg.appendChild(auxGroup);
+
+          labelsLayer.appendChild(lg);
+          bindBiasHover(lg, node, j);
+        }
+
+        bindBiasHover(eg, node, j);
+        refs.biases.push({ line, pillRect, pillText, auxGroup, auxRect, auxText });
+      }
+
       // Input neurons (left)
       for (let i = 0; i < inDim; i++) {
-        const cy = inYs[i];
+        const cy = leftYs[i];
         const c = svgEl('circle', {
           cx: xLeft,
           cy,
@@ -550,7 +715,33 @@
         refs.inNeurons.push({ circle: c, valText: t });
       }
 
-      // Output neurons (right) + bias & gradient
+      // Constant "1" bias node at the bottom of the left column
+      const biasNodeGroup = svgEl('g', { class: 'bias-const-node' });
+      const biasTitle = svgEl('title');
+      biasTitle.textContent = '偏置常数节点（恒为 1），经由可变权重 b 连接到每个输出神经元';
+      biasNodeGroup.appendChild(biasTitle);
+
+      const biasCircle = svgEl('circle', {
+        cx: xLeft,
+        cy: biasY,
+        r: 13.5,
+        fill: '#1b2030',
+        stroke: '#fbbf24',
+        'stroke-width': 1.8,
+        'stroke-dasharray': '3.5 2'
+      });
+      const biasText = svgEl('text', {
+        x: xLeft,
+        y: biasY + 0.3,
+        class: 'neuron-val-text',
+        fill: '#fde68a'
+      });
+      biasText.textContent = '1';
+      biasNodeGroup.appendChild(biasCircle);
+      biasNodeGroup.appendChild(biasText);
+      nodesLayerSvg.appendChild(biasNodeGroup);
+
+      // Output neurons (right) + gradient ∇z
       for (let j = 0; j < outDim; j++) {
         const cy = outYs[j];
         const c = svgEl('circle', {
@@ -563,35 +754,56 @@
         const t = svgEl('text', { x: xRight, y: cy, class: 'neuron-val-text' });
         t.textContent = '·';
 
-        const bText = svgEl('text', { x: xRight + 26, y: cy - 3, class: 'neuron-sub-text' });
-        bText.textContent = `b${fmtSigned(node.biases[j], 1)}`;
-
-        const gText = svgEl('text', { x: xRight + 26, y: cy + 8, class: 'neuron-grad-text' });
+        const gText = svgEl('text', { x: xRight + 26, y: cy + 3, class: 'neuron-grad-text' });
         gText.textContent = '';
 
         nodesLayerSvg.appendChild(c);
         nodesLayerSvg.appendChild(t);
-        nodesLayerSvg.appendChild(bText);
         nodesLayerSvg.appendChild(gText);
-        refs.outNeurons.push({ circle: c, valText: t, biasText: bText, gradText: gText });
+        refs.outNeurons.push({ circle: c, valText: t, gradText: gText });
       }
 
       return { svg, refs };
     }
 
-    function bindWeightHover(el, node, j, i) {
+    function bindWeightHover(el, node, i, k) {
       el.addEventListener('pointerenter', (e) => {
-        const w = node.weights && node.weights[j] ? node.weights[j][i] : 0;
-        const gw = node.gradW && node.gradW[j] ? node.gradW[j][i] : null;
-        const dw = node.deltaW && node.deltaW[j] ? node.deltaW[j][i] : null;
-        let html = `<div><strong>w[${j + 1},${i + 1}]</strong> = <span style="color:${w >= 0 ? '#7dd3fc' : '#fda4af'}">${fmtSigned(w, 4)}</span></div>`;
+        const w = node.weights && node.weights[i] ? node.weights[i][k] : 0;
+        const gw = node.gradW && node.gradW[i] ? node.gradW[i][k] : null;
+        const dw = node.deltaW && node.deltaW[i] ? node.deltaW[i][k] : null;
+        let html = `<div><strong>W[${i + 1},${k + 1}]</strong> (x${i + 1}→u${k + 1}) = <span style="color:${w >= 0 ? '#7dd3fc' : '#fda4af'}">${fmtSigned(w, 4)}</span></div>`;
         if (gw !== null) {
-          html += `<div>∂L/∂w = <span style="color:#fbbf24">${fmtSigned(gw, 4)}</span></div>`;
+          html += `<div>∇W J = <span style="color:#fbbf24">${fmtSigned(gw, 4)}</span></div>`;
         }
         if (dw !== null) {
-          html += `<div>上次 Δw = <span style="color:#6ee7b7">${fmtSigned(dw, 4)}</span></div>`;
+          html += `<div>上次 ΔW = <span style="color:#6ee7b7">${fmtSigned(dw, 4)}</span></div>`;
         }
-        html += `<div style="color:#64748b;margin-top:2px;font-size:10px">点击模块可在右侧直接修改权重</div>`;
+        html += `<div style="color:#64748b;margin-top:2px;font-size:10px">点击模块可在右侧查看权重矩阵</div>`;
+        showTooltip(e.clientX, e.clientY, html);
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (!tooltip.hidden) {
+          const rect = viewport.getBoundingClientRect();
+          tooltip.style.left = `${clamp(e.clientX - rect.left + 14, 8, Math.max(8, rect.width - 220))}px`;
+          tooltip.style.top = `${clamp(e.clientY - rect.top - 12, 8, Math.max(8, rect.height - 80))}px`;
+        }
+      });
+      el.addEventListener('pointerleave', hideTooltip);
+    }
+
+    function bindBiasHover(el, node, k) {
+      el.addEventListener('pointerenter', (e) => {
+        const b = node.biases ? node.biases[k] : 0;
+        const gb = node.gradB ? node.gradB[k] : null;
+        const db = node.deltaB ? node.deltaB[k] : null;
+        let html = `<div><strong>b[${k + 1}]</strong> (1→u${k + 1}) = <span style="color:${b >= 0 ? '#7dd3fc' : '#fda4af'}">${fmtSigned(b, 4)}</span></div>`;
+        if (gb !== null) {
+          html += `<div>∇b J = <span style="color:#fbbf24">${fmtSigned(gb, 4)}</span></div>`;
+        }
+        if (db !== null) {
+          html += `<div>上次 Δb = <span style="color:#6ee7b7">${fmtSigned(db, 4)}</span></div>`;
+        }
+        html += `<div style="color:#64748b;margin-top:2px;font-size:10px">点击模块可在右侧查看权重矩阵</div>`;
         showTooltip(e.clientX, e.clientY, html);
       });
       el.addEventListener('pointermove', (e) => {
@@ -638,7 +850,7 @@
           'font-family': 'JetBrains Mono, monospace',
           'text-anchor': 'middle'
         });
-        sym.textContent = 'eᶻ / Σ';
+        sym.textContent = 'eᵘ / Σ';
         svg.appendChild(sym);
 
         const sub = svgEl('text', {
@@ -649,7 +861,7 @@
           'font-family': 'JetBrains Mono, monospace',
           'text-anchor': 'middle'
         });
-        sub.textContent = 'Σp=1';
+        sub.textContent = 'Σy=1';
         svg.appendChild(sub);
       }
 
@@ -748,13 +960,13 @@
 
       const warnBox = document.createElement('div');
       warnBox.style.cssText =
-        'font-size:10px;color:#fde68a;background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.3);border-radius:5px;padding:4px 6px;display:none;';
+        'font-size:10px;line-height:1.4;color:#fde68a;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.52);border-radius:6px;padding:5px 7px;display:none;white-space:normal;';
 
       wrap.appendChild(mainBox);
       wrap.appendChild(sampleInfo);
       wrap.appendChild(warnBox);
 
-      return { el: wrap, refs: { lossVal, sampleInfo, warnBox } };
+      return { el: wrap, refs: { lossLabel, lossVal, sampleInfo, warnBox } };
     }
 
     // ==================== NODE DOM CONSTRUCTION ====================
@@ -787,16 +999,16 @@
 
       if (node.type === 'input') {
         titleSpan.textContent = '输入层';
-        shapeSpan.textContent = `${node.dim}D`;
+        shapeSpan.textContent = `${node.dim}`;
       } else if (node.type === 'dense') {
-        titleSpan.textContent = '全连接';
+        titleSpan.textContent = '全连接层';
         shapeSpan.textContent = `${node.inDim}→${node.outDim}`;
       } else if (node.type === 'activation') {
         titleSpan.textContent = '激活';
-        shapeSpan.textContent = `${node.dim || 1}D`;
+        shapeSpan.textContent = `${node.dim || 1}`;
       } else if (node.type === 'loss') {
         titleSpan.textContent = '损失';
-        shapeSpan.textContent = `${node.dim || 1}D`;
+        shapeSpan.textContent = `${node.dim || 1}`;
       }
 
       titleGroup.appendChild(titleSpan);
@@ -860,8 +1072,8 @@
         const sel = document.createElement('select');
         sel.className = 'node-inline-select';
         [
-          ['half_sse', '½平方和'],
-          ['cross_entropy', '交叉熵']
+          ['half_sse', '平方和 SE'],
+          ['cross_entropy', '交叉熵 CE']
         ].forEach(([val, lbl]) => {
           const opt = document.createElement('option');
           opt.value = val;
@@ -938,21 +1150,59 @@
 
       el.appendChild(body);
 
-      // Footer formula / param count
+      // Footer: bottom-left LaTeX formula (bold vectors, KaTeX with fallback)
       const footer = document.createElement('div');
       footer.className = 'nn-node-footer';
+      const formulaSpan = document.createElement('span');
+      let footerTex = '';
+      let footerFallback = '';
+
       if (node.type === 'input') {
-        footer.innerHTML = `<span>输入向量 x</span><span>dim=${node.dim}</span>`;
+        footerTex = `\\mathbf{x} \\in \\mathbb{R}^{${node.dim}}`;
+        footerFallback = `<b>x</b> ∈ ℝ${toSup(node.dim)}`;
       } else if (node.type === 'dense') {
-        const params = node.inDim * node.outDim + node.outDim;
-        footer.innerHTML = `<span>z = Wx + b</span><span>${params} 参数</span>`;
+        footerTex = '\\mathbf{u} = W^\\top \\mathbf{x} + \\mathbf{b}';
+        footerFallback = '<b>u</b> = Wᵀ<b>x</b> + <b>b</b>';
       } else if (node.type === 'activation') {
-        const map = { linear: 'a = z', sigmoid: 'a = σ(z)', softmax: 'a = softmax(z)' };
-        footer.innerHTML = `<span>${map[node.activation] || 'a = f(z)'}</span><span>逐元素/分布</span>`;
+        if (node.activation === 'sigmoid') {
+          footerTex = '\\mathbf{y} = \\sigma(\\mathbf{u})';
+          footerFallback = '<b>y</b> = σ(<b>u</b>)';
+        } else if (node.activation === 'softmax') {
+          footerTex = '\\mathbf{y} = \\mathrm{softmax}(\\mathbf{u})';
+          footerFallback = '<b>y</b> = softmax(<b>u</b>)';
+        } else {
+          footerTex = '\\mathbf{y} = \\mathbf{u}';
+          footerFallback = '<b>y</b> = <b>u</b>';
+        }
       } else if (node.type === 'loss') {
-        const formula = node.lossType === 'cross_entropy' ? 'CE(ŷ, y)' : '½Σ(ŷ−y)²';
-        footer.innerHTML = `<span>${formula}</span><span>标量输出</span>`;
+        const d = node.dim || 1;
+        if (node.lossType === 'cross_entropy') {
+          if (d === 1) {
+            footerTex = 'J_p = -d\\ln y - (1-d)\\ln(1-y)';
+            footerFallback = 'Jₚ = −d ln y − (1−d) ln(1−y)';
+          } else {
+            footerTex = 'J_p = -\\sum_k d_k \\ln y_k';
+            footerFallback = 'Jₚ = −Σ dₖ ln yₖ';
+          }
+        } else if (d === 1) {
+          footerTex = 'J_p = \\tfrac{1}{2}(d - y)^2';
+          footerFallback = 'Jₚ = ½(d − y)²';
+        } else {
+          footerTex = 'J_p = \\tfrac{1}{2}\\|\\mathbf{d} - \\mathbf{y}\\|_2^2';
+          footerFallback = 'Jₚ = ½‖<b>d</b> − <b>y</b>‖²';
+        }
       }
+
+      if (global.katex && typeof global.katex.render === 'function') {
+        try {
+          global.katex.render(footerTex, formulaSpan, { displayMode: false, throwOnError: false });
+        } catch (_) {
+          formulaSpan.innerHTML = footerFallback;
+        }
+      } else {
+        formulaSpan.innerHTML = footerFallback;
+      }
+      footer.appendChild(formulaSpan);
       el.appendChild(footer);
 
       // Ports
@@ -1001,8 +1251,11 @@
      */
     function refreshValues(state) {
       currentState = state;
-      const { analysis, samples, inspectedSampleIdx, pipelineStage, selectedNodeId } = state;
-      const sampleIdx = clamp(inspectedSampleIdx || 0, 0, Math.max(0, samples.length - 1));
+      const { analysis, samples, inspectedSampleIdx, pipelineStage, selectedNodeId, activeScope } = state;
+      const isSgdScope = Boolean(activeScope && activeScope.mode === 'sgd');
+      const displaySampleIdx = isSgdScope
+        ? clamp(activeScope.sampleIdx || 0, 0, Math.max(0, samples.length - 1))
+        : clamp(inspectedSampleIdx || 0, 0, Math.max(0, samples.length - 1));
 
       // Update edge pulse styles
       for (const rec of edgeDomMap.values()) {
@@ -1017,25 +1270,46 @@
         const { node, el, refs } = rec;
         el.classList.toggle('is-selected', node.id === selectedNodeId);
         const rt = node.runtime;
+        const rtLen = rt && (rt.outputs || rt.inputs) ? (rt.outputs || rt.inputs).length : 0;
+        const rtIdx = rtLen > 0 ? clamp(isSgdScope ? 0 : displaySampleIdx, 0, rtLen - 1) : 0;
 
         if (node.type === 'input') {
-          const vals = rt && rt.outputs ? rt.outputs[sampleIdx] : samples[sampleIdx] ? samples[sampleIdx].x : null;
-          const grads = showGradLabels && rt && rt.gradIn ? rt.gradIn[sampleIdx] : null;
+          const vals = rt && rt.outputs ? rt.outputs[rtIdx] : samples[displaySampleIdx] ? samples[displaySampleIdx].x : null;
+          const grads = showGradLabels && rt && rt.gradIn ? rt.gradIn[rtIdx] : null;
           for (let i = 0; i < refs.neurons.length; i++) {
             refs.neurons[i].valText.textContent = vals ? fmt(vals[i], 2) : '0.00';
             refs.neurons[i].gradText.textContent = grads ? `∇${fmt(grads[i], 2)}` : '';
           }
         } else if (node.type === 'dense') {
-          const inVals = rt && rt.inputs ? rt.inputs[sampleIdx] : null;
-          const outVals = rt && rt.outputs ? rt.outputs[sampleIdx] : null;
-          const outGrads = showGradLabels && rt && rt.gradOut ? rt.gradOut[sampleIdx] : null;
+          const inVals = rt && rt.inputs ? rt.inputs[rtIdx] : null;
+          const outVals = rt && rt.outputs ? rt.outputs[rtIdx] : null;
+          const outGrads = showGradLabels && rt && rt.gradOut ? rt.gradOut[rtIdx] : null;
 
-          // Update every weight line and inline pill
-          for (let j = 0; j < node.outDim; j++) {
-            for (let i = 0; i < node.inDim; i++) {
-              const w = node.weights[j][i];
+          function updateEdgeAux(ref, gradVal, deltaVal) {
+            if (!ref || !ref.auxGroup) return;
+            if (pipelineStage === 'backwarded' && showGradLabels && gradVal !== null && Number.isFinite(gradVal)) {
+              ref.auxGroup.style.display = '';
+              ref.auxRect.setAttribute('fill', 'rgba(45, 22, 10, 0.94)');
+              ref.auxRect.setAttribute('stroke', '#fb923c');
+              ref.auxText.setAttribute('fill', '#fdba74');
+              ref.auxText.textContent = `∇${fmtSigned(gradVal, 2)}`;
+            } else if (pipelineStage === 'updated' && deltaVal !== null && Number.isFinite(deltaVal)) {
+              ref.auxGroup.style.display = '';
+              ref.auxRect.setAttribute('fill', 'rgba(8, 36, 26, 0.94)');
+              ref.auxRect.setAttribute('stroke', '#34d399');
+              ref.auxText.setAttribute('fill', '#6ee7b7');
+              ref.auxText.textContent = `Δ${fmtSigned(deltaVal, 2)}`;
+            } else {
+              ref.auxGroup.style.display = 'none';
+            }
+          }
+
+          // Update every weight line W[i][k] and inline pill + aux badge (∇ / Δ)
+          for (let i = 0; i < node.inDim; i++) {
+            for (let k = 0; k < node.outDim; k++) {
+              const w = node.weights[i][k];
               const st = weightStyle(w);
-              const wRef = refs.weights[j] && refs.weights[j][i];
+              const wRef = refs.weights[i] && refs.weights[i][k];
               if (!wRef) continue;
               wRef.line.setAttribute('stroke', st.color);
               wRef.line.setAttribute('stroke-width', st.width.toFixed(2));
@@ -1044,7 +1318,28 @@
                 wRef.pillText.setAttribute('fill', w >= 0 ? '#bae6fd' : '#fecdd3');
                 wRef.pillText.textContent = fmtSigned(w, 2);
               }
+              const gw = node.gradW && node.gradW[i] ? node.gradW[i][k] : null;
+              const dw = node.deltaW && node.deltaW[i] ? node.deltaW[i][k] : null;
+              updateEdgeAux(wRef, gw, dw);
             }
+          }
+
+          // Update every bias line (from constant "1" node) and inline pill + aux badge (∇ / Δ)
+          for (let j = 0; j < node.outDim; j++) {
+            const b = node.biases[j];
+            const st = weightStyle(b);
+            const bRef = refs.biases && refs.biases[j];
+            if (!bRef) continue;
+            bRef.line.setAttribute('stroke', st.color);
+            bRef.line.setAttribute('stroke-width', st.width.toFixed(2));
+            if (bRef.pillRect && bRef.pillText) {
+              bRef.pillRect.setAttribute('stroke', st.solid);
+              bRef.pillText.setAttribute('fill', b >= 0 ? '#bae6fd' : '#fecdd3');
+              bRef.pillText.textContent = fmtSigned(b, 2);
+            }
+            const gb = node.gradB ? node.gradB[j] : null;
+            const db = node.deltaB ? node.deltaB[j] : null;
+            updateEdgeAux(bRef, gb, db);
           }
 
           for (let i = 0; i < refs.inNeurons.length; i++) {
@@ -1052,42 +1347,41 @@
           }
           for (let j = 0; j < refs.outNeurons.length; j++) {
             refs.outNeurons[j].valText.textContent = outVals ? fmt(outVals[j], 2) : '·';
-            refs.outNeurons[j].biasText.textContent = `b${fmtSigned(node.biases[j], 1)}`;
-            if (showGradLabels && node.gradB) {
-              refs.outNeurons[j].gradText.textContent = `∇b${fmt(node.gradB[j], 2)}`;
-            } else if (outGrads) {
-              refs.outNeurons[j].gradText.textContent = `δ${fmt(outGrads[j], 2)}`;
+            if (outGrads) {
+              refs.outNeurons[j].gradText.textContent = `∇${fmt(outGrads[j], 2)}`;
             } else {
               refs.outNeurons[j].gradText.textContent = '';
             }
           }
         } else if (node.type === 'activation') {
-          const outVals = rt && rt.outputs ? rt.outputs[sampleIdx] : null;
-          const inGrads = showGradLabels && rt && rt.gradIn ? rt.gradIn[sampleIdx] : null;
+          const outVals = rt && rt.outputs ? rt.outputs[rtIdx] : null;
+          const inGrads = showGradLabels && rt && rt.gradIn ? rt.gradIn[rtIdx] : null;
           for (let k = 0; k < refs.neurons.length; k++) {
             refs.neurons[k].valText.textContent = outVals ? fmt(outVals[k], 2) : '·';
             refs.neurons[k].gradText.textContent = inGrads ? `∇${fmt(inGrads[k], 2)}` : '';
           }
         } else if (node.type === 'loss') {
+          refs.lossLabel.textContent = isSgdScope ? `单样本损失 Jₚ (p=${displaySampleIdx + 1})` : '总损失 J';
           if (rt && rt.batchLoss !== null && Number.isFinite(rt.batchLoss)) {
             refs.lossVal.textContent = rt.batchLoss.toFixed(4);
-            const yHat = rt.inputs[sampleIdx];
-            const yTrue = rt.targets[sampleIdx];
-            const sLoss = rt.sampleLosses[sampleIdx];
-            const gradIn = showGradLabels && rt.gradIn ? rt.gradIn[sampleIdx] : null;
+            const yVec = rt.inputs[rtIdx];
+            const dVec = rt.targets[rtIdx];
+            const sLoss = rt.sampleLosses[rtIdx];
+            const gradIn = showGradLabels && rt.gradIn ? rt.gradIn[rtIdx] : null;
 
-            const hatStr = yHat.map((v) => fmt(v, 2)).join(', ');
-            const trueStr = yTrue.map((v) => fmt(v, 2)).join(', ');
-            let html = `<div>样本#${sampleIdx + 1}: L=${fmt(sLoss, 4)}</div>`;
-            html += `<div style="color:#7dd3fc">ŷ=[${hatStr}]</div>`;
-            html += `<div style="color:#fda4af">y=[${trueStr}]</div>`;
+            const yStr = yVec.map((v) => fmt(v, 2)).join(', ');
+            const dStr = dVec.map((v) => fmt(v, 2)).join(', ');
+            let html = `<div>样本 p=${displaySampleIdx + 1}: Jₚ=${fmt(sLoss, 4)}</div>`;
+            html += `<div style="color:#7dd3fc">y=[${yStr}]</div>`;
+            html += `<div style="color:#fda4af">d=[${dStr}]</div>`;
             if (gradIn) {
-              html += `<div style="color:#fbbf24">∂L/∂ŷ=[${gradIn.map((v) => fmt(v, 2)).join(', ')}]</div>`;
+              html += `<div style="color:#fbbf24">∇y J=[${gradIn.map((v) => fmt(v, 2)).join(', ')}]</div>`;
             }
             refs.sampleInfo.innerHTML = html;
 
-            if (rt.warning) {
-              refs.warnBox.textContent = rt.warning;
+            const warnList = rt.warnings && rt.warnings.length > 0 ? rt.warnings : rt.warning ? [rt.warning] : [];
+            if (warnList.length > 0) {
+              refs.warnBox.innerHTML = warnList.map((msg) => `<div>⚠ ${msg}</div>`).join('');
               refs.warnBox.style.display = 'block';
             } else {
               refs.warnBox.style.display = 'none';
@@ -1132,6 +1426,9 @@
 
       rebuild(state);
       fitView(state);
+      if (typeof callbacks.onLayoutChanged === 'function') {
+        callbacks.onLayoutChanged();
+      }
     }
 
     function fitView(state) {
@@ -1180,7 +1477,7 @@
       view.x = cx - ((cx - view.x) / oldScale) * newScale;
       view.y = cy - ((cy - view.y) / oldScale) * newScale;
       view.scale = newScale;
-      applyTransform();
+      applyTransform(true);
     }
 
     function setOptions(opts) {
