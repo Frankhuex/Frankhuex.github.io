@@ -8,8 +8,8 @@
   const AUTOSAVE_KEY = 'dldl_project_autosave_v1';
 
   const VALID_NODE_TYPES = new Set(['input', 'dense', 'activation', 'loss']);
-  const VALID_ACTIVATIONS = new Set(['linear', 'sigmoid', 'softmax']);
-  const VALID_LOSSES = new Set(['half_sse', 'cross_entropy']);
+  const VALID_ACTIVATIONS = new Set(['linear', 'sigmoid', 'tanh', 'softmax', 'unit_step', 'leaky_relu']);
+  const VALID_LOSSES = new Set(['half_sse', 'cross_entropy', 'kl_divergence']);
 
   function posInt(v, fallback) {
     const n = parseInt(v, 10);
@@ -48,6 +48,10 @@
     } else if (node.type === 'activation') {
       base.activation = VALID_ACTIVATIONS.has(node.activation) ? node.activation : 'sigmoid';
       base.dim = posInt(node.dim, 1);
+      if (base.activation === 'leaky_relu') {
+        const s = Number(node.leakySlope);
+        base.leakySlope = Number.isFinite(s) && s >= 0 ? s : 0.01;
+      }
     } else if (node.type === 'loss') {
       base.lossType = VALID_LOSSES.has(node.lossType) ? node.lossType : 'half_sse';
       base.dim = posInt(node.dim, 1);
@@ -272,15 +276,21 @@
           runtime: null
         });
       } else if (n.type === 'activation') {
-        nodes.push({
+        const actName = VALID_ACTIVATIONS.has(n.activation) ? n.activation : 'sigmoid';
+        const actNode = {
           id,
           type: 'activation',
           x,
           y,
-          activation: VALID_ACTIVATIONS.has(n.activation) ? n.activation : 'sigmoid',
+          activation: actName,
           dim: posInt(n.dim, 1),
           runtime: null
-        });
+        };
+        if (actName === 'leaky_relu') {
+          const s = Number(n.leakySlope);
+          actNode.leakySlope = Number.isFinite(s) && s >= 0 ? s : 0.01;
+        }
+        nodes.push(actNode);
       } else if (n.type === 'loss') {
         nodes.push({
           id,
@@ -495,11 +505,11 @@
       '}',
       '',
       '【结构与数学约束】',
-      '- 节点类型仅限：input（dim ≥ 1，无上限）、dense（inDim ≥ 1, outDim ≥ 1，无上限）、activation（activation: "linear" | "sigmoid" | "softmax"）、loss（lossType: "half_sse" | "cross_entropy"）。',
+      '- 节点类型仅限：input（dim ≥ 1，无上限）、dense（inDim ≥ 1, outDim ≥ 1，无上限）、activation（activation: "linear" | "sigmoid" | "tanh" | "softmax" | "unit_step" | "leaky_relu"；当为 "leaky_relu" 时可设 leakySlope ≥ 0，默认 0.01，为 0 即标准 ReLU）、loss（lossType: "half_sse" | "cross_entropy" | "kl_divergence"）。',
       '- dense.weights 的矩阵形状严格为 inDim × outDim（外层长度 = inDim，内层每行长度 = outDim，weights[i][k] 表示第 i+1 个输入到第 k+1 个神经元的权重，计算 u = Wᵀx + b）；biases 长度严格等于 outDim。',
       '- edges 构成从 input 到 loss 的单链拓扑（每个节点最多 1 条入边和 1 条出边），相邻节点维度严格衔接；节点 x 坐标从左到右每次递增约 280~340 以便展示。',
       '- data.samples 中每条样本的 x 长度等于 input.dim，期望输出 d 长度等于最终输出维度。',
-      '- 若使用 cross_entropy：单输出（二分类）前接 sigmoid，d[0] ∈ [0, 1]；多输出（多分类）前接 softmax，d 须为合法概率分布（非负且和为 1，如 one-hot）。',
+      '- 若使用 cross_entropy 或 kl_divergence：单输出（二分类/伯努利分布）前接 sigmoid，d[0] ∈ [0, 1]；多输出（多分类/离散分布）前接 softmax，d 须为合法概率分布（非负且和为 1，如概率分布或 one-hot）。',
       '- GD 总损失按样本求和 J = Σ J_p（非平均），请结合样本数与激活函数设置合理的正学习率 lr（如线性 SE 约 0.02~0.1，Sigmoid/MLP 约 0.2~0.6）。',
       '- 如创建全新网络或大幅改动结构，将 epoch 设为 0、lossHistory 设为 []；如仅微调现有工程并保留训练历史，可保留原 epoch 与 lossHistory。'
     ];

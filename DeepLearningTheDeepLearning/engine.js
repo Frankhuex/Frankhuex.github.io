@@ -9,6 +9,23 @@
     return val < lo ? lo : val > hi ? hi : val;
   }
 
+  function unitStep(u) {
+    return u >= 0 ? 1 : 0;
+  }
+
+  function getLeakySlope(node) {
+    const raw = node && node.leakySlope !== undefined && node.leakySlope !== null ? Number(node.leakySlope) : 0.01;
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0.01;
+  }
+
+  function leakyRelu(u, slope) {
+    return u >= 0 ? u : slope === 0 ? 0 : slope * u;
+  }
+
+  function tanhAct(u) {
+    return Math.tanh(u);
+  }
+
   function sigmoid(u) {
     if (u >= 0) {
       const eu = Math.exp(-u);
@@ -440,8 +457,27 @@
               y[k] = sigmoid(u[k]);
             }
             nextBatch[p] = y;
+          } else if (act === 'tanh') {
+            const y = new Array(u.length);
+            for (let k = 0; k < u.length; k++) {
+              y[k] = tanhAct(u[k]);
+            }
+            nextBatch[p] = y;
           } else if (act === 'softmax') {
             nextBatch[p] = softmax(u);
+          } else if (act === 'unit_step') {
+            const y = new Array(u.length);
+            for (let k = 0; k < u.length; k++) {
+              y[k] = unitStep(u[k]);
+            }
+            nextBatch[p] = y;
+          } else if (act === 'leaky_relu') {
+            const slope = getLeakySlope(node);
+            const y = new Array(u.length);
+            for (let k = 0; k < u.length; k++) {
+              y[k] = leakyRelu(u[k], slope);
+            }
+            nextBatch[p] = y;
           } else {
             nextBatch[p] = u.slice();
           }
@@ -475,11 +511,12 @@
         const prevNode = idx > 0 ? chain[idx - 1] : null;
         const prevAct = prevNode && prevNode.type === 'activation' ? prevNode.activation : null;
 
-        if (lossType === 'cross_entropy') {
+        if (lossType === 'cross_entropy' || lossType === 'kl_divergence') {
+          const lossLabel = lossType === 'kl_divergence' ? 'KL 散度' : '交叉熵';
           if (info.outputDim === 1 && prevAct !== 'sigmoid') {
-            addWarn('前一层未接 Sigmoid：当前输出 y 未经概率归一化，继续训练易越出 (0, 1) 导致截断失真或无法收敛。');
+            addWarn(`前一层未接 Sigmoid：当前输出 y 未经概率归一化，继续训练易越出 (0, 1) 导致截断失真或无法收敛。`);
           } else if (info.outputDim >= 2 && prevAct !== 'softmax') {
-            addWarn('前一层未接 Softmax：多维交叉熵要求输出 y 为非负且和为 1 的概率分布，直接连接可能导致梯度异常或不收敛。');
+            addWarn(`前一层未接 Softmax：多维${lossLabel}要求输出 y 为非负且和为 1 的概率分布，直接连接可能导致梯度异常或不收敛。`);
           }
         }
 
@@ -493,7 +530,9 @@
               const diff = dVec[k] - yVec[k];
               Jp += 0.5 * diff * diff;
             }
-          } else if (lossType === 'cross_entropy') {
+          } else if (lossType === 'cross_entropy' || lossType === 'kl_divergence') {
+            const isKL = lossType === 'kl_divergence';
+            const lossLabel = isKL ? 'KL 散度' : '交叉熵';
             if (yVec.length === 1) {
               const rawY = yVec[0];
               if (rawY <= 0 || rawY >= 1) {
@@ -501,10 +540,16 @@
               }
               const d = dVec[0];
               if (d < 0 || d > 1) {
-                addWarn('期望值 d 超出 [0, 1]：二元交叉熵期望 d ∈ [0, 1]。');
+                addWarn(`期望值 d 超出 [0, 1]：二元${lossLabel}期望 d ∈ [0, 1]。`);
               }
               const yClamped = clamp(rawY, EPS, 1 - EPS);
-              Jp = -(d * Math.log(yClamped) + (1 - d) * Math.log(1 - yClamped));
+              if (isKL) {
+                const dClamped = clamp(d, 0, 1);
+                if (dClamped > 0) Jp += dClamped * Math.log(dClamped / yClamped);
+                if (1 - dClamped > 0) Jp += (1 - dClamped) * Math.log((1 - dClamped) / (1 - yClamped));
+              } else {
+                Jp = -(d * Math.log(yClamped) + (1 - d) * Math.log(1 - yClamped));
+              }
             } else {
               let probSum = 0;
               let desiredSum = 0;
@@ -517,13 +562,19 @@
                 probSum += rawY;
                 desiredSum += dVec[k];
                 const yClamped = clamp(rawY, EPS, 1);
-                Jp -= dVec[k] * Math.log(yClamped);
+                if (isKL) {
+                  if (dVec[k] > 0) {
+                    Jp += dVec[k] * Math.log(dVec[k] / yClamped);
+                  }
+                } else {
+                  Jp -= dVec[k] * Math.log(yClamped);
+                }
               }
               if (badProb || Math.abs(probSum - 1) > 0.05) {
                 addWarn('输出 y 非合法概率分布（存在 ≤0/>1 分量或 Σy ≠ 1）：已截断套用公式，结果与梯度可能失真。');
               }
               if (badDesired || Math.abs(desiredSum - 1) > 0.05) {
-                addWarn('期望 d 非合法概率分布：多分类交叉熵期望各分量 dₖ ≥ 0 且 Σdₖ = 1（如 one-hot）。');
+                addWarn(`期望 d 非合法概率分布：多分类${lossLabel}期望各分量 dₖ ≥ 0 且 Σdₖ = 1（如概率分布或 one-hot）。`);
               }
             }
           }
@@ -595,15 +646,16 @@
         for (let k = 0; k < yVec.length; k++) {
           g[k] = -(dVec[k] - yVec[k]);
         }
-      } else if (lossType === 'cross_entropy') {
+      } else if (lossType === 'cross_entropy' || lossType === 'kl_divergence') {
         if (yVec.length === 1) {
           const yClamped = clamp(yVec[0], EPS, 1 - EPS);
-          const d = dVec[0];
+          const d = lossType === 'kl_divergence' ? clamp(dVec[0], 0, 1) : dVec[0];
           g[0] = -d / yClamped + (1 - d) / (1 - yClamped);
         } else {
           for (let k = 0; k < yVec.length; k++) {
             const yClamped = clamp(yVec[k], EPS, 1);
-            g[k] = -dVec[k] / yClamped;
+            const dk = lossType === 'kl_divergence' ? Math.max(0, dVec[k]) : dVec[k];
+            g[k] = -dk / yClamped;
           }
         }
       }
@@ -630,34 +682,49 @@
       if (node.type === 'activation') {
         const act = node.activation || 'linear';
         const gradIn = new Array(P);
-        const directlyBeforeCE = idx === lossIdx - 1 && lossType === 'cross_entropy';
+        const directlyBeforeProbLoss =
+          idx === lossIdx - 1 && (lossType === 'cross_entropy' || lossType === 'kl_divergence');
 
         for (let p = 0; p < P; p++) {
           const y = rt.outputs[p];
           const gOut = upstreamGrad[p];
           const gIn = new Array(y.length);
 
-          if (act === 'linear') {
+          if (act === 'linear' || act === 'unit_step') {
             for (let k = 0; k < y.length; k++) {
               gIn[k] = gOut[k];
             }
+          } else if (act === 'leaky_relu') {
+            const slope = getLeakySlope(node);
+            const uVec = rt.inputs[p];
+            for (let k = 0; k < y.length; k++) {
+              gIn[k] = gOut[k] * (uVec[k] >= 0 ? 1 : slope);
+            }
+          } else if (act === 'tanh') {
+            for (let k = 0; k < y.length; k++) {
+              gIn[k] = gOut[k] * (1 - y[k] * y[k]);
+            }
           } else if (act === 'sigmoid') {
-            if (directlyBeforeCE && y.length === 1) {
+            if (directlyBeforeProbLoss && y.length === 1) {
               // Exact cancellation: ∇_u J_p = -(d_p - y_p)
-              gIn[0] = -(lossRt.targets[p][0] - y[0]);
+              const d = lossType === 'kl_divergence' ? clamp(lossRt.targets[p][0], 0, 1) : lossRt.targets[p][0];
+              gIn[0] = -(d - y[0]);
             } else {
               for (let k = 0; k < y.length; k++) {
                 gIn[k] = gOut[k] * y[k] * (1 - y[k]);
               }
             }
           } else if (act === 'softmax') {
-            if (directlyBeforeCE && y.length >= 2) {
+            if (directlyBeforeProbLoss && y.length >= 2) {
               // Exact cancellation: (∇_u J_p)_k = y_k * sum(d) - d_k
               const dVec = lossRt.targets[p];
               let dSum = 0;
-              for (let j = 0; j < dVec.length; j++) dSum += dVec[j];
+              for (let j = 0; j < dVec.length; j++) {
+                dSum += lossType === 'kl_divergence' ? Math.max(0, dVec[j]) : dVec[j];
+              }
               for (let k = 0; k < y.length; k++) {
-                gIn[k] = y[k] * dSum - dVec[k];
+                const dk = lossType === 'kl_divergence' ? Math.max(0, dVec[k]) : dVec[k];
+                gIn[k] = y[k] * dSum - dk;
               }
             } else {
               let dot = 0;
@@ -792,8 +859,27 @@
             next[k] = sigmoid(cur[k]);
           }
           cur = next;
+        } else if (act === 'tanh') {
+          const next = new Array(cur.length);
+          for (let k = 0; k < cur.length; k++) {
+            next[k] = tanhAct(cur[k]);
+          }
+          cur = next;
         } else if (act === 'softmax') {
           cur = softmax(cur);
+        } else if (act === 'unit_step') {
+          const next = new Array(cur.length);
+          for (let k = 0; k < cur.length; k++) {
+            next[k] = unitStep(cur[k]);
+          }
+          cur = next;
+        } else if (act === 'leaky_relu') {
+          const slope = getLeakySlope(node);
+          const next = new Array(cur.length);
+          for (let k = 0; k < cur.length; k++) {
+            next[k] = leakyRelu(cur[k], slope);
+          }
+          cur = next;
         }
       }
     }
@@ -801,8 +887,128 @@
     return cur;
   }
 
+  function randNormal() {
+    let u1 = 0;
+    while (u1 <= 1e-12) u1 = Math.random();
+    const u2 = Math.random();
+    return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+  }
+
+  /**
+   * Build Cholesky lower-triangular factor L (n x n) for equicorrelated matrix
+   * R_ij = 1 (i=j), rho (i!=j), clamping rho into the strictly positive-definite interval.
+   */
+  function buildEquicorrCholesky(n, rawRho) {
+    if (n <= 1) return [[1]];
+    const minRho = -1 / (n - 1) + 0.01;
+    const rho = clamp(Number.isFinite(rawRho) ? rawRho : 0, minRho, 0.99);
+    const L = Array.from({ length: n }, () => new Array(n).fill(0));
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j <= i; j++) {
+        let sum = i === j ? 1 : rho;
+        for (let t = 0; t < j; t++) {
+          sum -= L[i][t] * L[j][t];
+        }
+        if (i === j) {
+          L[i][j] = Math.sqrt(Math.max(1e-9, sum));
+        } else {
+          L[i][j] = sum / L[j][j];
+        }
+      }
+    }
+    return L;
+  }
+
+  function round3(v) {
+    const r = Math.round(v * 1000) / 1000;
+    return Object.is(r, -0) ? 0 : r;
+  }
+
+  /**
+   * Sample N points {(x_p, d_p)} from the configured Gaussian distribution model.
+   * Modes:
+   * - 'cluster': d_k ~ N(muD[k], sigmaD[k]^2)
+   * - 'linear':  d_k = muD[k] + sum_i coupling[i][k] * (x_i - muX[i]) + N(0, sigmaD[k]^2)
+   * - 'rbf':     d_k = muD[k] * exp(-0.5 * sum_i ((x_i - muX[i]) / max(sigmaX[i], 0.05))^2) + N(0, sigmaD[k]^2)
+   */
+  function sampleGaussianDataset(inDim, outDim, cfg) {
+    const n = Math.max(1, Math.round(inDim || 1));
+    const K = Math.max(1, Math.round(outDim || 1));
+    const count = clamp(Math.round(Number(cfg && cfg.count) || 10), 1, 500);
+    const mode = cfg && (cfg.mode === 'linear' || cfg.mode === 'rbf') ? cfg.mode : 'cluster';
+    const L = buildEquicorrCholesky(n, Number(cfg && cfg.corr));
+
+    const muX = Array.from({ length: n }, (_, i) => {
+      const v = cfg && Array.isArray(cfg.muX) ? Number(cfg.muX[i]) : 0;
+      return Number.isFinite(v) ? v : 0;
+    });
+    const sigmaX = Array.from({ length: n }, (_, i) => {
+      const v = cfg && Array.isArray(cfg.sigmaX) ? Number(cfg.sigmaX[i]) : 0.45;
+      return Number.isFinite(v) && v >= 0 ? v : 0.45;
+    });
+    const muD = Array.from({ length: K }, (_, k) => {
+      const v = cfg && Array.isArray(cfg.muD) ? Number(cfg.muD[k]) : k === 0 ? 1 : 0;
+      return Number.isFinite(v) ? v : 0;
+    });
+    const sigmaD = Array.from({ length: K }, (_, k) => {
+      const v = cfg && Array.isArray(cfg.sigmaD) ? Number(cfg.sigmaD[k]) : 0;
+      return Number.isFinite(v) && v >= 0 ? v : 0;
+    });
+
+    const out = [];
+    for (let p = 0; p < count; p++) {
+      const epsX = Array.from({ length: n }, () => randNormal());
+      const x = new Array(n);
+      for (let i = 0; i < n; i++) {
+        let z = 0;
+        for (let j = 0; j <= i; j++) {
+          z += L[i][j] * epsX[j];
+        }
+        x[i] = round3(muX[i] + sigmaX[i] * z);
+      }
+
+      const d = new Array(K);
+      let rbfFactor = 1;
+      if (mode === 'rbf') {
+        let sq = 0;
+        for (let i = 0; i < n; i++) {
+          const denom = Math.max(0.05, sigmaX[i]);
+          const u = (x[i] - muX[i]) / denom;
+          sq += u * u;
+        }
+        rbfFactor = Math.exp(-0.5 * sq);
+      }
+
+      for (let k = 0; k < K; k++) {
+        let base = muD[k];
+        if (mode === 'linear') {
+          let lin = 0;
+          for (let i = 0; i < n; i++) {
+            const a =
+              cfg && Array.isArray(cfg.coupling) && Array.isArray(cfg.coupling[i])
+                ? Number(cfg.coupling[i][k])
+                : 0;
+            lin += (Number.isFinite(a) ? a : 0) * (x[i] - muX[i]);
+          }
+          base = muD[k] + lin;
+        } else if (mode === 'rbf') {
+          base = muD[k] * rbfFactor;
+        }
+        const noise = sigmaD[k] > 0 ? sigmaD[k] * randNormal() : 0;
+        d[k] = round3(base + noise);
+      }
+
+      out.push({ x, d });
+    }
+    return out;
+  }
+
   NNLab.Engine = {
     EPS,
+    unitStep,
+    getLeakySlope,
+    leakyRelu,
+    tanh: tanhAct,
     sigmoid,
     softmax,
     createDenseParams,
@@ -813,7 +1019,8 @@
     forward,
     backward,
     updateWeights,
-    predictPoint
+    predictPoint,
+    sampleGaussianDataset
   };
 
   if (typeof module !== 'undefined' && module.exports) {

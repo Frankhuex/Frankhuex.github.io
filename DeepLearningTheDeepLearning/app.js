@@ -107,6 +107,7 @@
     const btnBackward = document.getElementById('btnBackward');
     const btnUpdate = document.getElementById('btnUpdate');
     const btnAutoTrain = document.getElementById('btnAutoTrain');
+    const btnResetWeights = document.getElementById('btnResetWeights');
     const lrInput = document.getElementById('lrInput');
     const toggleSgdMode = document.getElementById('toggleSgdMode');
 
@@ -115,8 +116,27 @@
     const dataDimMapVal = document.getElementById('dataDimMapVal');
     const dataTable = document.getElementById('dataTable');
     const btnAddSample = document.getElementById('btnAddSample');
+    const btnOpenGaussModal = document.getElementById('btnOpenGaussModal');
     const btnBatchImport = document.getElementById('btnBatchImport');
     const btnClearSamples = document.getElementById('btnClearSamples');
+
+    // Gaussian Sampling Modal
+    const gaussModal = document.getElementById('gaussModal');
+    const gaussDimBadge = document.getElementById('gaussDimBadge');
+    const btnCloseGaussModal = document.getElementById('btnCloseGaussModal');
+    const gaussCountInput = document.getElementById('gaussCountInput');
+    const gaussCorrField = document.getElementById('gaussCorrField');
+    const gaussCorrInput = document.getElementById('gaussCorrInput');
+    const gaussModeSelect = document.getElementById('gaussModeSelect');
+    const gaussInputParams = document.getElementById('gaussInputParams');
+    const gaussCouplingBlock = document.getElementById('gaussCouplingBlock');
+    const btnRandGaussCoupling = document.getElementById('btnRandGaussCoupling');
+    const gaussCouplingWrap = document.getElementById('gaussCouplingWrap');
+    const gaussOutputTitle = document.getElementById('gaussOutputTitle');
+    const gaussOutputParams = document.getElementById('gaussOutputParams');
+    const gaussReplaceCheck = document.getElementById('gaussReplaceCheck');
+    const btnCancelGauss = document.getElementById('btnCancelGauss');
+    const btnRunGaussSample = document.getElementById('btnRunGaussSample');
 
     const toggleWeightLabels = document.getElementById('toggleWeightLabels');
     const toggleGradLabels = document.getElementById('toggleGradLabels');
@@ -350,7 +370,19 @@
         onChangeNodeOption(nodeId, key, val) {
           const node = state.graph.nodes.find((n) => n.id === nodeId);
           if (!node) return;
+          if (key === 'leakySlope') {
+            const num = Number(val);
+            node.leakySlope = Number.isFinite(num) && num >= 0 ? num : 0;
+            runBatchForward();
+            graphUI.rebuild(state);
+            renderInspector();
+            scheduleAutoSave();
+            return;
+          }
           node[key] = val;
+          if (key === 'activation' && val === 'leaky_relu' && !(Number.isFinite(node.leakySlope) && node.leakySlope >= 0)) {
+            node.leakySlope = 0.01;
+          }
           onTopologyChanged();
         }
       }
@@ -382,15 +414,20 @@
         };
       }
       if (spec.type === 'activation') {
-        return {
+        const act = spec.activation || 'sigmoid';
+        const actNode = {
           id,
           type: 'activation',
           x,
           y,
-          activation: spec.activation || 'sigmoid',
+          activation: act,
           dim: state.analysis ? state.analysis.outputDim : 1,
           runtime: null
         };
+        if (act === 'leaky_relu') {
+          actNode.leakySlope = 0.01;
+        }
+        return actNode;
       }
       return {
         id,
@@ -711,11 +748,13 @@
       const canFwd = Boolean(info && info.validForward);
       const canBwd = Boolean(info && info.lossNode && info.validForward);
       const canTrain = Boolean(info && info.validTrain);
+      const hasDense = Boolean(state.graph && state.graph.nodes.some((n) => n.type === 'dense'));
 
       btnForward.disabled = !canFwd;
       btnBackward.disabled = !canBwd;
       btnUpdate.disabled = !canTrain;
       btnAutoTrain.disabled = !canTrain;
+      if (btnResetWeights) btnResetWeights.disabled = !hasDense;
       if (!canTrain && isAutoTraining) {
         stopAutoTrain(true);
       }
@@ -1197,7 +1236,15 @@
         inspectorBody.appendChild(block);
       } else if (node.type === 'activation') {
         const act = node.activation || 'linear';
-        const actTitleMap = { linear: 'Linear', sigmoid: 'Sigmoid', softmax: 'Softmax' };
+        const slopeVal = act === 'leaky_relu' ? NNLab.Engine.getLeakySlope(node) : 0.01;
+        const actTitleMap = {
+          linear: 'Linear',
+          sigmoid: 'Sigmoid',
+          tanh: 'Tanh',
+          softmax: 'Softmax',
+          unit_step: 'Unit Step',
+          leaky_relu: slopeVal === 0 ? 'Leaky ReLU (ReLU)' : 'Leaky ReLU'
+        };
         inspectorTitle.textContent = `积木详解：激活函数 (${actTitleMap[act] || act})`;
         inspectorSubtitle.textContent = `K = ${node.dim || 1} · 样本 p = ${sampleIdx + 1}`;
 
@@ -1216,6 +1263,16 @@
               fallback: "∇_<b>u</b> J = ∇_<b>y</b> J ⊙ σ'(<b>u</b>)"
             }
           ],
+          tanh: [
+            {
+              tex: 'y_k = \\tanh(u_k) = \\frac{e^{u_k} - e^{-u_k}}{e^{u_k} + e^{-u_k}}, \\quad \\tanh\'(u_k) = 1 - y_k^2',
+              fallback: "yₖ = tanh(uₖ) = (eᵘᵏ − e⁻ᵘᵏ)/(eᵘᵏ + e⁻ᵘᵏ),  tanh'(uₖ) = 1 − yₖ²"
+            },
+            {
+              tex: '\\nabla_{\\mathbf{u}} J = \\nabla_{\\mathbf{y}} J \\odot (\\mathbf{1} - \\mathbf{y} \\odot \\mathbf{y})',
+              fallback: '∇_<b>u</b> J = ∇_<b>y</b> J ⊙ (<b>1</b> − <b>y</b> ⊙ <b>y</b>)'
+            }
+          ],
           softmax: [
             {
               tex: 'y_k = \\frac{e^{u_k}}{\\sum_{j=1}^{K} e^{u_j}}',
@@ -1225,10 +1282,56 @@
               tex: '(\\nabla_{\\mathbf{u}} J)_k = y_k\\!\\left((\\nabla_{\\mathbf{y}} J)_k - \\sum_{j=1}^{K} (\\nabla_{\\mathbf{y}} J)_j y_j\\right)',
               fallback: '(∇_<b>u</b> J)ₖ = yₖ((∇_<b>y</b> J)ₖ − Σⱼ (∇_<b>y</b> J)ⱼ yⱼ)'
             }
+          ],
+          unit_step: [
+            {
+              tex: 'y_k = \\begin{cases} 1, & u_k \\ge 0 \\\\ 0, & u_k < 0 \\end{cases}',
+              fallback: 'yₖ = 1 (uₖ ≥ 0) 或 0 (uₖ < 0)'
+            },
+            {
+              tex: '\\nabla_{\\mathbf{u}} J = \\nabla_{\\mathbf{y}} J \\quad (\\text{反向视为 Linear})',
+              fallback: '∇_<b>u</b> J = ∇_<b>y</b> J（反向视为 Linear）'
+            }
+          ],
+          leaky_relu: [
+            {
+              tex: `y_k = \\begin{cases} u_k, & u_k \\ge 0 \\\\ a u_k, & u_k < 0 \\end{cases} \\quad (a = ${slopeVal})`,
+              fallback: `yₖ = uₖ (uₖ ≥ 0) 或 ${slopeVal}·uₖ (uₖ < 0)`
+            },
+            {
+              tex: '(\\nabla_{\\mathbf{u}} J)_k = \\begin{cases} (\\nabla_{\\mathbf{y}} J)_k, & u_k \\ge 0 \\\\ a (\\nabla_{\\mathbf{y}} J)_k, & u_k < 0 \\end{cases}',
+              fallback: `(∇_<b>u</b> J)ₖ = (∇_<b>y</b> J)ₖ (uₖ ≥ 0) 或 ${slopeVal}·(∇_<b>y</b> J)ₖ (uₖ < 0)`
+            }
           ]
         };
 
         inspectorBody.appendChild(createFormulaBox('公式', formulaMap[act] || formulaMap.linear));
+
+        if (act === 'leaky_relu') {
+          const paramRow = document.createElement('div');
+          paramRow.className = 'inspector-param-row';
+          const lbl = document.createElement('label');
+          lbl.innerHTML = '<span>输入 &lt; 0 斜率 a</span><span class="inspector-param-hint">≥ 0 任意数，设为 0 即标准 ReLU</span>';
+          const inp = document.createElement('input');
+          inp.type = 'number';
+          inp.min = '0';
+          inp.step = '0.01';
+          inp.className = 'inspector-param-input';
+          inp.value = String(slopeVal);
+          inp.addEventListener('change', () => {
+            const v = parseFloat(inp.value);
+            const safe = Number.isFinite(v) && v >= 0 ? v : 0;
+            inp.value = String(safe);
+            node.leakySlope = safe;
+            runBatchForward();
+            graphUI.rebuild(state);
+            renderInspector();
+            scheduleAutoSave();
+          });
+          paramRow.appendChild(lbl);
+          paramRow.appendChild(inp);
+          inspectorBody.appendChild(paramRow);
+        }
 
         if (rt && rt.inputs && rt.outputs) {
           const uVec = rt.inputs[rtIdx];
@@ -1247,7 +1350,12 @@
       } else if (node.type === 'loss') {
         const lt = node.lossType || 'half_sse';
         const dim = node.dim || 1;
-        inspectorTitle.textContent = lt === 'cross_entropy' ? '积木详解：损失函数 (交叉熵 CE)' : '积木详解：损失函数 (平方和 SE)';
+        const lossTitleMap = {
+          half_sse: '平方和 SE',
+          cross_entropy: '交叉熵 CE',
+          kl_divergence: 'KL 散度'
+        };
+        inspectorTitle.textContent = `积木详解：损失函数 (${lossTitleMap[lt] || lt})`;
         inspectorSubtitle.textContent = isSgd ? `K = ${dim} · 单样本 p = ${sampleIdx + 1} (SGD)` : `K = ${dim} · P = ${state.samples.length} (GD)`;
 
         let lossLines;
@@ -1272,6 +1380,30 @@
               {
                 tex: '\\nabla_{\\mathbf{y}_p} J_p = -(\\mathbf{d}_p - \\mathbf{y}_p)',
                 fallback: '∇_<b>y</b> Jₚ = −(<b>d</b>ₚ − <b>y</b>ₚ)'
+              }
+            ];
+          }
+        } else if (lt === 'kl_divergence') {
+          if (dim === 1) {
+            lossLines = [
+              {
+                tex: 'J_p = d_p\\ln\\frac{d_p}{y_p} + (1 - d_p)\\ln\\frac{1 - d_p}{1 - y_p}, \\quad J = \\sum_{p=1}^{P} J_p',
+                fallback: 'Jₚ = dₚ ln(dₚ/yₚ) + (1−dₚ) ln((1−dₚ)/(1−yₚ)),  J = Σ Jₚ'
+              },
+              {
+                tex: '\\nabla_{y_p} J_p = -\\frac{d_p}{y_p} + \\frac{1 - d_p}{1 - y_p}',
+                fallback: '∇_y Jₚ = −dₚ/yₚ + (1−dₚ)/(1−yₚ)'
+              }
+            ];
+          } else {
+            lossLines = [
+              {
+                tex: 'J_p = \\sum_{k=1}^{K} d_{pk}\\ln\\frac{d_{pk}}{y_{pk}}, \\quad J = \\sum_{p=1}^{P} J_p',
+                fallback: 'Jₚ = Σₖ dₚₖ ln(dₚₖ/yₚₖ),  J = Σ Jₚ'
+              },
+              {
+                tex: '(\\nabla_{\\mathbf{y}_p} J_p)_k = -\\frac{d_{pk}}{y_{pk}}',
+                fallback: '(∇_<b>y</b> Jₚ)ₖ = −dₚₖ / yₚₖ'
               }
             ];
           }
@@ -1716,6 +1848,34 @@
       if (e.target === presetModal) closePresetModal();
     });
 
+    function resetAllWeightsAction() {
+      stopAutoTrain(false);
+      if (!state.graph.nodes.some((n) => n.type === 'dense')) return;
+      NNLab.Engine.resetAllWeights(state.graph);
+      state.analysis = NNLab.Engine.analyzeGraph(state.graph);
+      state.activeScope = { mode: 'batch', sampleIdx: state.inspectedSampleIdx };
+      state.activeActionKey = null;
+      state.pipelineStage = 'idle';
+      state.lastForward = null;
+      state.allPreds = null;
+      state.epoch = 0;
+      state.lossHistory = [];
+
+      if (state.analysis.validForward) {
+        state.lastForward = NNLab.Engine.forward(state.graph, state.samples, state.analysis);
+        state.allPreds = state.lastForward ? state.lastForward.predictions : null;
+        state.pipelineStage = 'forwarded';
+      }
+
+      graphUI.refreshValues(state);
+      updateDataTablePredictions();
+      renderInspector();
+      updateControlsState();
+      visualizer.render(state);
+      visualizer.renderLossChart(state.lossHistory);
+      scheduleAutoSave();
+    }
+
     btnForward.addEventListener('click', () => {
       stopAutoTrain(true);
       runBatchForward(true);
@@ -1729,6 +1889,7 @@
       runBatchUpdate(true);
     });
     btnAutoTrain.addEventListener('click', toggleAutoTrain);
+    btnResetWeights.addEventListener('click', resetAllWeightsAction);
 
     lrInput.addEventListener('change', scheduleAutoSave);
     lrInput.addEventListener('input', scheduleAutoSave);
@@ -1802,6 +1963,265 @@
 
     // Data controls
     btnAddSample.addEventListener('click', addOneSample);
+
+    // Gaussian Sampling Modal State & Logic
+    const gaussConfig = {
+      count: 12,
+      corr: 0,
+      mode: 'cluster',
+      muX: [0.5, 0.5],
+      sigmaX: [0.35, 0.35],
+      muD: [1],
+      sigmaD: [0],
+      coupling: [[0.8], [-0.5]]
+    };
+
+    function ensureGaussConfigDims(inDim, outDim) {
+      while (gaussConfig.muX.length < inDim) gaussConfig.muX.push(0);
+      while (gaussConfig.sigmaX.length < inDim) gaussConfig.sigmaX.push(0.35);
+      while (gaussConfig.muD.length < outDim) {
+        gaussConfig.muD.push(gaussConfig.muD.length === 0 ? 1 : 0);
+      }
+      while (gaussConfig.sigmaD.length < outDim) gaussConfig.sigmaD.push(0);
+
+      while (gaussConfig.coupling.length < inDim) {
+        gaussConfig.coupling.push([]);
+      }
+      for (let i = 0; i < inDim; i++) {
+        if (!Array.isArray(gaussConfig.coupling[i])) gaussConfig.coupling[i] = [];
+        while (gaussConfig.coupling[i].length < outDim) {
+          const val = Math.round((Math.random() * 1.6 - 0.8) * 100) / 100;
+          gaussConfig.coupling[i].push(Object.is(val, -0) ? 0 : val);
+        }
+      }
+    }
+
+    function renderGaussCouplingTable(inDim, outDim) {
+      gaussCouplingWrap.innerHTML = '';
+      const table = document.createElement('table');
+      table.className = 'matrix-table';
+
+      let headHtml = '<thead><tr><th>x\\d</th>';
+      for (let k = 0; k < outDim; k++) {
+        headHtml += `<th>${outDim === 1 ? 'd' : `d${k + 1}`}</th>`;
+      }
+      headHtml += '</tr></thead>';
+      table.innerHTML = headHtml;
+
+      const tbody = document.createElement('tbody');
+      for (let i = 0; i < inDim; i++) {
+        const tr = document.createElement('tr');
+        const th = document.createElement('th');
+        th.textContent = inDim === 1 ? 'x' : `x${i + 1}`;
+        tr.appendChild(th);
+
+        for (let k = 0; k < outDim; k++) {
+          const td = document.createElement('td');
+          const inp = document.createElement('input');
+          inp.type = 'number';
+          inp.step = '0.1';
+          inp.className = 'gauss-coupling-inp';
+          inp.value = String(gaussConfig.coupling[i][k]);
+          inp.addEventListener('input', () => {
+            const v = parseFloat(inp.value);
+            if (Number.isFinite(v)) gaussConfig.coupling[i][k] = v;
+          });
+          td.appendChild(inp);
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+
+      table.appendChild(tbody);
+      gaussCouplingWrap.appendChild(table);
+    }
+
+    function syncGaussModeVisibility(inDim, outDim) {
+      const mode = gaussModeSelect.value || 'cluster';
+      gaussConfig.mode = mode;
+      gaussCouplingBlock.hidden = mode !== 'linear';
+      if (mode === 'linear') {
+        gaussOutputTitle.textContent = '输出中心偏移 μd 与高斯噪声标准差 σd';
+        renderGaussCouplingTable(inDim, outDim);
+      } else if (mode === 'rbf') {
+        gaussOutputTitle.textContent = '高斯峰幅值 μd 与观测噪声标准差 σd';
+      } else {
+        gaussOutputTitle.textContent = '期望输出参数 d ~ N(μd, σd²)（σd = 0 即固定类别标签）';
+      }
+    }
+
+    function renderGaussModalControls() {
+      const inDim = state.analysis ? state.analysis.inputDim : 1;
+      const outDim = state.analysis ? state.analysis.outputDim : 1;
+      ensureGaussConfigDims(inDim, outDim);
+
+      gaussDimBadge.textContent = `${inDim}→${outDim}`;
+      gaussCountInput.value = String(gaussConfig.count);
+      gaussModeSelect.value = gaussConfig.mode;
+
+      if (inDim >= 2) {
+        gaussCorrField.hidden = false;
+        const minRho = Math.round((-1 / (inDim - 1) + 0.01) * 100) / 100;
+        gaussCorrInput.min = String(minRho);
+        gaussConfig.corr = clamp(gaussConfig.corr, minRho, 0.99);
+        gaussCorrInput.value = String(gaussConfig.corr);
+      } else {
+        gaussCorrField.hidden = true;
+      }
+
+      // Input dims
+      gaussInputParams.innerHTML = '';
+      for (let i = 0; i < inDim; i++) {
+        const row = document.createElement('div');
+        row.className = 'gauss-dim-row';
+
+        const tag = document.createElement('span');
+        tag.className = 'gauss-dim-tag is-in';
+        tag.textContent = inDim === 1 ? 'x' : `x${i + 1}`;
+
+        const muWrap = document.createElement('label');
+        muWrap.className = 'gauss-inline-param';
+        muWrap.innerHTML = '<span>μ=</span>';
+        const muInp = document.createElement('input');
+        muInp.type = 'number';
+        muInp.step = '0.1';
+        muInp.value = String(gaussConfig.muX[i]);
+        muInp.addEventListener('input', () => {
+          const v = parseFloat(muInp.value);
+          if (Number.isFinite(v)) gaussConfig.muX[i] = v;
+        });
+        muWrap.appendChild(muInp);
+
+        const sigWrap = document.createElement('label');
+        sigWrap.className = 'gauss-inline-param';
+        sigWrap.innerHTML = '<span>σ=</span>';
+        const sigInp = document.createElement('input');
+        sigInp.type = 'number';
+        sigInp.min = '0';
+        sigInp.step = '0.05';
+        sigInp.value = String(gaussConfig.sigmaX[i]);
+        sigInp.addEventListener('input', () => {
+          const v = parseFloat(sigInp.value);
+          if (Number.isFinite(v) && v >= 0) gaussConfig.sigmaX[i] = v;
+        });
+        sigWrap.appendChild(sigInp);
+
+        row.appendChild(tag);
+        row.appendChild(muWrap);
+        row.appendChild(sigWrap);
+        gaussInputParams.appendChild(row);
+      }
+
+      // Output dims
+      gaussOutputParams.innerHTML = '';
+      for (let k = 0; k < outDim; k++) {
+        const row = document.createElement('div');
+        row.className = 'gauss-dim-row';
+
+        const tag = document.createElement('span');
+        tag.className = 'gauss-dim-tag is-out';
+        tag.textContent = outDim === 1 ? 'd' : `d${k + 1}`;
+
+        const muWrap = document.createElement('label');
+        muWrap.className = 'gauss-inline-param';
+        muWrap.innerHTML = '<span>μ=</span>';
+        const muInp = document.createElement('input');
+        muInp.type = 'number';
+        muInp.step = '0.1';
+        muInp.value = String(gaussConfig.muD[k]);
+        muInp.addEventListener('input', () => {
+          const v = parseFloat(muInp.value);
+          if (Number.isFinite(v)) gaussConfig.muD[k] = v;
+        });
+        muWrap.appendChild(muInp);
+
+        const sigWrap = document.createElement('label');
+        sigWrap.className = 'gauss-inline-param';
+        sigWrap.innerHTML = '<span>σ=</span>';
+        const sigInp = document.createElement('input');
+        sigInp.type = 'number';
+        sigInp.min = '0';
+        sigInp.step = '0.05';
+        sigInp.value = String(gaussConfig.sigmaD[k]);
+        sigInp.addEventListener('input', () => {
+          const v = parseFloat(sigInp.value);
+          if (Number.isFinite(v) && v >= 0) gaussConfig.sigmaD[k] = v;
+        });
+        sigWrap.appendChild(sigInp);
+
+        row.appendChild(tag);
+        row.appendChild(muWrap);
+        row.appendChild(sigWrap);
+        gaussOutputParams.appendChild(row);
+      }
+
+      syncGaussModeVisibility(inDim, outDim);
+    }
+
+    function openGaussModal() {
+      renderGaussModalControls();
+      gaussModal.hidden = false;
+    }
+
+    function closeGaussModal() {
+      gaussModal.hidden = true;
+    }
+
+    btnOpenGaussModal.addEventListener('click', openGaussModal);
+    btnCloseGaussModal.addEventListener('click', closeGaussModal);
+    btnCancelGauss.addEventListener('click', closeGaussModal);
+    gaussModal.addEventListener('click', (e) => {
+      if (e.target === gaussModal) closeGaussModal();
+    });
+    gaussModeSelect.addEventListener('change', () => {
+      const inDim = state.analysis ? state.analysis.inputDim : 1;
+      const outDim = state.analysis ? state.analysis.outputDim : 1;
+      syncGaussModeVisibility(inDim, outDim);
+    });
+    btnRandGaussCoupling.addEventListener('click', () => {
+      const inDim = state.analysis ? state.analysis.inputDim : 1;
+      const outDim = state.analysis ? state.analysis.outputDim : 1;
+      ensureGaussConfigDims(inDim, outDim);
+      for (let i = 0; i < inDim; i++) {
+        for (let k = 0; k < outDim; k++) {
+          const v = Math.round((Math.random() * 2.4 - 1.2) * 100) / 100;
+          gaussConfig.coupling[i][k] = Object.is(v, -0) ? 0 : v;
+        }
+      }
+      renderGaussCouplingTable(inDim, outDim);
+    });
+
+    btnRunGaussSample.addEventListener('click', () => {
+      const inDim = state.analysis ? state.analysis.inputDim : 1;
+      const outDim = state.analysis ? state.analysis.outputDim : 1;
+      ensureGaussConfigDims(inDim, outDim);
+
+      const nPts = clamp(parseInt(gaussCountInput.value, 10) || 12, 1, 500);
+      gaussConfig.count = nPts;
+      gaussCountInput.value = String(nPts);
+
+      if (inDim >= 2) {
+        const minRho = Math.round((-1 / (inDim - 1) + 0.01) * 100) / 100;
+        const rawCorr = parseFloat(gaussCorrInput.value);
+        gaussConfig.corr = clamp(Number.isFinite(rawCorr) ? rawCorr : 0, minRho, 0.99);
+        gaussCorrInput.value = String(gaussConfig.corr);
+      } else {
+        gaussConfig.corr = 0;
+      }
+      gaussConfig.mode = gaussModeSelect.value || 'cluster';
+
+      const generated = NNLab.Engine.sampleGaussianDataset(inDim, outDim, gaussConfig);
+      if (gaussReplaceCheck.checked) {
+        state.samples = generated;
+        gaussReplaceCheck.checked = false;
+      } else {
+        state.samples.push(...generated);
+      }
+      state.inspectedSampleIdx = Math.max(0, state.samples.length - 1);
+      runBatchForward();
+      renderDataTable();
+      showToast(`已高斯采样添加 ${generated.length} 条数据（共 ${state.samples.length} 条）`);
+    });
 
     btnClearSamples.addEventListener('click', () => {
       const inDim = state.analysis ? state.analysis.inputDim : 1;
@@ -1882,8 +2302,13 @@
       if (!toggle) return;
 
       const handleToggle = () => {
+        const panel = section.closest('.panel-left, .panel-right');
+        const wasScrolledPastHeader = panel && panel.scrollTop > section.offsetTop;
         const collapsed = section.classList.toggle('is-collapsed');
         toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        if (collapsed && wasScrolledPastHeader) {
+          panel.scrollTop = section.offsetTop;
+        }
         if (!collapsed) {
           const kind = section.dataset.collapsible;
           if (kind === 'viz' || kind === 'loss') {
@@ -1908,6 +2333,7 @@
       if (e.key === 'Escape') {
         if (!presetModal.hidden) closePresetModal();
         if (!promptModal.hidden) closePromptModal();
+        if (!gaussModal.hidden) closeGaussModal();
         if (!batchModal.hidden) closeBatchModal();
       }
     });

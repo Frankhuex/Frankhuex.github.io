@@ -242,6 +242,7 @@
     }
 
     viewport.addEventListener('selectstart', (e) => {
+      if (e.target instanceof Element && e.target.closest('input, textarea')) return;
       e.preventDefault();
     });
 
@@ -500,9 +501,6 @@
         outNeurons: []
       };
 
-      const totalEdges = totalLeft * outDim;
-      const allowInlineLabels = showWeightLabels && totalEdges <= 28;
-
       function computeLabelT(leftIdx, outIdx) {
         if (totalLeft > 1 && outDim > 1) {
           const fracL = leftIdx / (totalLeft - 1);
@@ -552,18 +550,16 @@
 
           let pillRect = null;
           let pillText = null;
-          let auxGroup = null;
-          let auxRect = null;
-          let auxText = null;
-          if (allowInlineLabels) {
-            const t = computeLabelT(i, k);
-            const lx = xLeft + 14 + (xRight - xLeft - 28) * t;
-            const ly = y1 + (y2 - y1) * t;
+          const t = computeLabelT(i, k);
+          const lx = xLeft + 14 + (xRight - xLeft - 28) * t;
+          const ly = y1 + (y2 - y1) * t;
 
-            const lg = svgEl('g', {
-              class: 'weight-edge-group',
-              transform: `translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`
-            });
+          const lg = svgEl('g', {
+            class: 'weight-edge-group',
+            transform: `translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`
+          });
+
+          if (showWeightLabels) {
             pillRect = svgEl('rect', {
               x: -18,
               y: -7.5,
@@ -582,29 +578,30 @@
             pillText.textContent = fmtSigned(val, 2);
             lg.appendChild(pillRect);
             lg.appendChild(pillText);
-
-            auxGroup = svgEl('g', { style: 'display:none' });
-            auxRect = svgEl('rect', {
-              x: -21,
-              y: 8.5,
-              width: 42,
-              height: 12.5,
-              rx: 3,
-              class: 'edge-aux-rect'
-            });
-            auxText = svgEl('text', {
-              x: 0,
-              y: 14.9,
-              class: 'edge-aux-text'
-            });
-            auxGroup.appendChild(auxRect);
-            auxGroup.appendChild(auxText);
-            lg.appendChild(auxGroup);
-
-            labelsLayer.appendChild(lg);
-            bindWeightHover(lg, node, i, k);
           }
 
+          const auxTopY = showWeightLabels ? 8.5 : -6.25;
+          const auxTextY = showWeightLabels ? 14.9 : 0.15;
+          const auxGroup = svgEl('g', { style: 'display:none' });
+          const auxRect = svgEl('rect', {
+            x: -21,
+            y: auxTopY,
+            width: 42,
+            height: 12.5,
+            rx: 3,
+            class: 'edge-aux-rect'
+          });
+          const auxText = svgEl('text', {
+            x: 0,
+            y: auxTextY,
+            class: 'edge-aux-text'
+          });
+          auxGroup.appendChild(auxRect);
+          auxGroup.appendChild(auxText);
+          lg.appendChild(auxGroup);
+
+          labelsLayer.appendChild(lg);
+          bindWeightHover(lg, node, i, k);
           bindWeightHover(eg, node, i, k);
           rowRefs.push({ line, pillRect, pillText, auxGroup, auxRect, auxText });
         }
@@ -644,18 +641,16 @@
 
         let pillRect = null;
         let pillText = null;
-        let auxGroup = null;
-        let auxRect = null;
-        let auxText = null;
-        if (allowInlineLabels) {
-          const t = computeLabelT(inDim, j);
-          const lx = xLeft + 14 + (xRight - xLeft - 28) * t;
-          const ly = y1 + (y2 - y1) * t;
+        const t = computeLabelT(inDim, j);
+        const lx = xLeft + 14 + (xRight - xLeft - 28) * t;
+        const ly = y1 + (y2 - y1) * t;
 
-          const lg = svgEl('g', {
-            class: 'weight-edge-group',
-            transform: `translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`
-          });
+        const lg = svgEl('g', {
+          class: 'weight-edge-group',
+          transform: `translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`
+        });
+
+        if (showWeightLabels) {
           pillRect = svgEl('rect', {
             x: -18,
             y: -7.5,
@@ -675,29 +670,30 @@
           pillText.textContent = fmtSigned(bVal, 2);
           lg.appendChild(pillRect);
           lg.appendChild(pillText);
-
-          auxGroup = svgEl('g', { style: 'display:none' });
-          auxRect = svgEl('rect', {
-            x: -21,
-            y: 8.5,
-            width: 42,
-            height: 12.5,
-            rx: 3,
-            class: 'edge-aux-rect'
-          });
-          auxText = svgEl('text', {
-            x: 0,
-            y: 14.9,
-            class: 'edge-aux-text'
-          });
-          auxGroup.appendChild(auxRect);
-          auxGroup.appendChild(auxText);
-          lg.appendChild(auxGroup);
-
-          labelsLayer.appendChild(lg);
-          bindBiasHover(lg, node, j);
         }
 
+        const auxTopY = showWeightLabels ? 8.5 : -6.25;
+        const auxTextY = showWeightLabels ? 14.9 : 0.15;
+        const auxGroup = svgEl('g', { style: 'display:none' });
+        const auxRect = svgEl('rect', {
+          x: -21,
+          y: auxTopY,
+          width: 42,
+          height: 12.5,
+          rx: 3,
+          class: 'edge-aux-rect'
+        });
+        const auxText = svgEl('text', {
+          x: 0,
+          y: auxTextY,
+          class: 'edge-aux-text'
+        });
+        auxGroup.appendChild(auxRect);
+        auxGroup.appendChild(auxText);
+        lg.appendChild(auxGroup);
+
+        labelsLayer.appendChild(lg);
+        bindBiasHover(lg, node, j);
         bindBiasHover(eg, node, j);
         refs.biases.push({ line, pillRect, pillText, auxGroup, auxRect, auxText });
       }
@@ -886,10 +882,31 @@
               'stroke-width': 1
             })
           );
-          const curvePath =
-            act === 'sigmoid'
-              ? `M 14 ${cy + 7} C 21 ${cy + 7}, 27 ${cy - 7}, 34 ${cy - 7}`
-              : `M 14 ${cy + 7} L 34 ${cy - 7}`;
+          let curvePath;
+          if (act === 'sigmoid') {
+            curvePath = `M 14 ${cy + 7} C 21 ${cy + 7}, 27 ${cy - 7}, 34 ${cy - 7}`;
+          } else if (act === 'tanh') {
+            svg.appendChild(
+              svgEl('line', {
+                x1: 12,
+                y1: cy,
+                x2: 36,
+                y2: cy,
+                stroke: 'rgba(148, 163, 184, 0.35)',
+                'stroke-width': 0.8,
+                'stroke-dasharray': '2 2'
+              })
+            );
+            curvePath = `M 14 ${cy + 7.5} C 22 ${cy + 7.5}, 26 ${cy - 7.5}, 34 ${cy - 7.5}`;
+          } else if (act === 'unit_step') {
+            curvePath = `M 14 ${cy + 7} L 24 ${cy + 7} L 24 ${cy - 7} L 34 ${cy - 7}`;
+          } else if (act === 'leaky_relu') {
+            const slope = NNLab.Engine.getLeakySlope(node);
+            const leftDrop = clamp(slope, 0, 1) * 5;
+            curvePath = `M 14 ${(cy + 3 + leftDrop).toFixed(1)} L 24 ${cy + 3} L 34 ${cy - 7}`;
+          } else {
+            curvePath = `M 14 ${cy + 7} L 34 ${cy - 7}`;
+          }
           svg.appendChild(
             svgEl('path', {
               d: curvePath,
@@ -1058,7 +1075,10 @@
         [
           ['linear', 'Linear'],
           ['sigmoid', 'Sigmoid'],
-          ['softmax', 'Softmax']
+          ['tanh', 'Tanh'],
+          ['softmax', 'Softmax'],
+          ['unit_step', 'Unit Step'],
+          ['leaky_relu', 'Leaky ReLU']
         ].forEach(([val, lbl]) => {
           const opt = document.createElement('option');
           opt.value = val;
@@ -1077,7 +1097,8 @@
         sel.className = 'node-inline-select';
         [
           ['half_sse', '平方和 SE'],
-          ['cross_entropy', '交叉熵 CE']
+          ['cross_entropy', '交叉熵 CE'],
+          ['kl_divergence', 'KL 散度']
         ].forEach(([val, lbl]) => {
           const opt = document.createElement('option');
           opt.value = val;
@@ -1171,9 +1192,19 @@
         if (node.activation === 'sigmoid') {
           footerTex = '\\mathbf{y} = \\sigma(\\mathbf{u})';
           footerFallback = '<b>y</b> = σ(<b>u</b>)';
+        } else if (node.activation === 'tanh') {
+          footerTex = '\\mathbf{y} = \\tanh(\\mathbf{u})';
+          footerFallback = '<b>y</b> = tanh(<b>u</b>)';
         } else if (node.activation === 'softmax') {
           footerTex = '\\mathbf{y} = \\mathrm{softmax}(\\mathbf{u})';
           footerFallback = '<b>y</b> = softmax(<b>u</b>)';
+        } else if (node.activation === 'unit_step') {
+          footerTex = '\\mathbf{y} = \\mathrm{step}(\\mathbf{u})';
+          footerFallback = '<b>y</b> = step(<b>u</b>)';
+        } else if (node.activation === 'leaky_relu') {
+          const slope = NNLab.Engine.getLeakySlope(node);
+          footerTex = slope === 0 ? '\\mathbf{y} = \\max(0, \\mathbf{u})' : '\\mathbf{y} = \\mathrm{LReLU}(\\mathbf{u})';
+          footerFallback = slope === 0 ? '<b>y</b> = max(0, <b>u</b>)' : '<b>y</b> = LReLU(<b>u</b>)';
         } else {
           footerTex = '\\mathbf{y} = \\mathbf{u}';
           footerFallback = '<b>y</b> = <b>u</b>';
@@ -1187,6 +1218,14 @@
           } else {
             footerTex = 'J_p = -\\sum_k d_k \\ln y_k';
             footerFallback = 'Jₚ = −Σ dₖ ln yₖ';
+          }
+        } else if (node.lossType === 'kl_divergence') {
+          if (d === 1) {
+            footerTex = 'J_p = d\\ln\\tfrac{d}{y} + (1-d)\\ln\\tfrac{1-d}{1-y}';
+            footerFallback = 'Jₚ = d ln(d/y) + (1−d) ln((1−d)/(1−y))';
+          } else {
+            footerTex = 'J_p = \\sum_k d_k \\ln\\tfrac{d_k}{y_k}';
+            footerFallback = 'Jₚ = Σ dₖ ln(dₖ/yₖ)';
           }
         } else if (d === 1) {
           footerTex = 'J_p = \\tfrac{1}{2}(d - y)^2';
@@ -1207,6 +1246,29 @@
         formulaSpan.innerHTML = footerFallback;
       }
       footer.appendChild(formulaSpan);
+      if (node.type === 'activation' && node.activation === 'leaky_relu') {
+        const slopeWrap = document.createElement('label');
+        slopeWrap.className = 'node-slope-ctrl';
+        slopeWrap.title = '输入 < 0 时的斜率（≥ 0，填 0 即标准 ReLU）';
+        slopeWrap.innerHTML = '<span>a=</span>';
+        const slopeInp = document.createElement('input');
+        slopeInp.type = 'number';
+        slopeInp.min = '0';
+        slopeInp.step = '0.01';
+        slopeInp.className = 'node-slope-input';
+        slopeInp.value = String(NNLab.Engine.getLeakySlope(node));
+        slopeInp.addEventListener('pointerdown', (e) => e.stopPropagation());
+        slopeInp.addEventListener('click', (e) => e.stopPropagation());
+        slopeInp.addEventListener('change', (e) => {
+          e.stopPropagation();
+          const v = parseFloat(slopeInp.value);
+          const safe = Number.isFinite(v) && v >= 0 ? v : 0;
+          slopeInp.value = String(safe);
+          callbacks.onChangeNodeOption(node.id, 'leakySlope', safe);
+        });
+        slopeWrap.appendChild(slopeInp);
+        footer.appendChild(slopeWrap);
+      }
       el.appendChild(footer);
 
       // Ports

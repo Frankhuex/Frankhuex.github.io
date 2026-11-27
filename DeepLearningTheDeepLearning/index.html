@@ -74,7 +74,7 @@
 
             <div class="palette-group">
               <div class="palette-group-title">激活函数</div>
-              <div class="palette-grid palette-grid-3">
+              <div class="palette-grid">
                 <div class="palette-item" draggable="true" data-type="activation" data-activation="linear">
                   <div class="palette-head">
                     <span class="palette-dot dot-activation"></span>
@@ -89,12 +89,33 @@
                   </div>
                   <span class="palette-formula" data-tex="\frac{1}{1+e^{-u}}" data-fallback="1/(1+e⁻ᵘ)"></span>
                 </div>
+                <div class="palette-item" draggable="true" data-type="activation" data-activation="tanh">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-activation"></span>
+                    <strong>Tanh</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\frac{e^{u}-e^{-u}}{e^{u}+e^{-u}}" data-fallback="tanh(u)"></span>
+                </div>
                 <div class="palette-item" draggable="true" data-type="activation" data-activation="softmax">
                   <div class="palette-head">
                     <span class="palette-dot dot-activation"></span>
                     <strong>Softmax</strong>
                   </div>
                   <span class="palette-formula" data-tex="\frac{e^{u_k}}{\sum e^{u_j}}" data-fallback="eᵘᵏ/Σeᵘʲ"></span>
+                </div>
+                <div class="palette-item" draggable="true" data-type="activation" data-activation="unit_step">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-activation"></span>
+                    <strong>Unit Step</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\mathbf{1}_{u \ge 0}" data-fallback="1 (u≥0), 0 (u&lt;0)"></span>
+                </div>
+                <div class="palette-item" draggable="true" data-type="activation" data-activation="leaky_relu">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-activation"></span>
+                    <strong>Leaky ReLU</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\max(au, u)" data-fallback="max(au, u)"></span>
                 </div>
               </div>
             </div>
@@ -115,6 +136,13 @@
                     <strong>交叉熵 CE</strong>
                   </div>
                   <span class="palette-formula" data-tex="-\sum d_k \ln y_k" data-fallback="−Σ dₖ ln yₖ"></span>
+                </div>
+                <div class="palette-item" draggable="true" data-type="loss" data-loss="kl_divergence">
+                  <div class="palette-head">
+                    <span class="palette-dot dot-loss"></span>
+                    <strong>KL 散度</strong>
+                  </div>
+                  <span class="palette-formula" data-tex="\sum d_k \ln\frac{d_k}{y_k}" data-fallback="Σ dₖ ln(dₖ/yₖ)"></span>
                 </div>
               </div>
             </div>
@@ -154,6 +182,7 @@
 
           <div class="data-actions-row">
             <button id="btnAddSample" class="btn-mini" type="button">＋ 加一条</button>
+            <button id="btnOpenGaussModal" class="btn-mini" type="button">高斯采样</button>
             <button id="btnBatchImport" class="btn-mini" type="button">批量粘贴</button>
             <button id="btnClearSamples" class="btn-mini btn-mini-danger" type="button">清空</button>
           </div>
@@ -189,6 +218,9 @@
               <button id="btnAutoTrain" class="btn btn-step step-auto" type="button" title="持续迭代执行 GD 训练">
                 持续更新
               </button>
+              <button id="btnResetWeights" class="btn btn-step step-reset" type="button" title="重新随机初始化所有全连接层的权重与偏置">
+                重置权重
+              </button>
             </div>
           </div>
 
@@ -203,9 +235,11 @@
             </label>
             <button id="btnAutoLayout" class="btn-mini" type="button">整理布局</button>
             <button id="btnFitView" class="btn-mini" type="button">居中适应</button>
-            <button id="btnZoomOut" class="btn-mini" type="button" title="缩小">−</button>
-            <span id="zoomReadout" class="zoom-readout">100%</span>
-            <button id="btnZoomIn" class="btn-mini" type="button" title="放大">＋</button>
+            <div class="node-dim-stepper zoom-stepper" role="group" aria-label="画布缩放">
+              <button id="btnZoomOut" type="button" title="缩小">−</button>
+              <span id="zoomReadout" class="zoom-readout">100%</span>
+              <button id="btnZoomIn" type="button" title="放大">+</button>
+            </div>
           </div>
         </div>
 
@@ -340,6 +374,70 @@
       <div class="modal-footer">
         <button id="btnClearPromptInput" class="btn btn-ghost" type="button">清空内容</button>
         <button id="btnCopyPrompt" class="btn btn-primary" type="button">复制提示词</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gaussian Sampling Modal -->
+  <div id="gaussModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog gauss-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="gaussModalTitle">
+      <div class="modal-header">
+        <div class="gauss-header-left">
+          <h3 id="gaussModalTitle">高斯分布采样</h3>
+          <span id="gaussDimBadge" class="preset-card-tag tag-dims">2→1</span>
+        </div>
+        <button id="btnCloseGaussModal" class="modal-close-btn" type="button" aria-label="关闭" title="关闭">×</button>
+      </div>
+      <div class="modal-body gauss-modal-body">
+        <div class="gauss-top-grid">
+          <label class="gauss-field">
+            <span>采样点数 N</span>
+            <input id="gaussCountInput" type="number" min="1" max="500" step="1" value="12">
+          </label>
+          <label id="gaussCorrField" class="gauss-field">
+            <span>输入相关系数 ρ</span>
+            <input id="gaussCorrInput" type="number" min="-0.99" max="0.99" step="0.1" value="0">
+          </label>
+          <label class="gauss-field gauss-field-wide">
+            <span>输入→输出关系模型</span>
+            <select id="gaussModeSelect">
+              <option value="cluster">独立高斯 / 固定簇标签：d ~ N(μd, σd²)</option>
+              <option value="linear">联合高斯 (线性耦合)：d = μd + A(x − μx) + ε</option>
+              <option value="rbf">高斯钟形响应 (RBF)：d = μd · exp(−½‖(x−μx)/σx‖²) + ε</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="gauss-block">
+          <div class="gauss-block-head">
+            <span>输入高斯分布 x ~ N(μx, Σx)</span>
+          </div>
+          <div id="gaussInputParams" class="gauss-dim-list"></div>
+        </div>
+
+        <div id="gaussCouplingBlock" class="gauss-block" hidden>
+          <div class="gauss-block-head">
+            <span>线性耦合系数 A (n×K)</span>
+            <button id="btnRandGaussCoupling" class="btn-mini" type="button">随机系数</button>
+          </div>
+          <div id="gaussCouplingWrap" class="matrix-table-wrap"></div>
+        </div>
+
+        <div class="gauss-block">
+          <div class="gauss-block-head">
+            <span id="gaussOutputTitle">期望输出参数 d（σd = 0 即固定值/类别标签）</span>
+          </div>
+          <div id="gaussOutputParams" class="gauss-dim-list"></div>
+        </div>
+
+        <label class="prompt-include-toggle">
+          <input id="gaussReplaceCheck" type="checkbox">
+          <span>采样前清空现有训练数据</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelGauss" class="btn btn-ghost" type="button">关闭</button>
+        <button id="btnRunGaussSample" class="btn btn-primary" type="button">采样并添加</button>
       </div>
     </div>
   </div>

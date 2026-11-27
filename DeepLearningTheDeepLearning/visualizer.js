@@ -976,10 +976,11 @@
       const isProb =
         outNode &&
         outNode.type === 'activation' &&
-        (outNode.activation === 'sigmoid' || outNode.activation === 'softmax');
+        (outNode.activation === 'sigmoid' || outNode.activation === 'softmax' || outNode.activation === 'unit_step');
+      const isTanh = outNode && outNode.type === 'activation' && outNode.activation === 'tanh';
 
-      if (isProb) {
-        let lo = 0;
+      if (isProb || isTanh) {
+        let lo = isTanh ? -1 : 0;
         let hi = 1;
         for (const s of samples) {
           const dArr = s.d || s.y || [];
