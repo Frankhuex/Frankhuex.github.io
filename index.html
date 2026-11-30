@@ -5,16 +5,80 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Huex 的个人主页。">
     <title>Huex</title>
-    <style>html,body{background:#0c0e11;color:#edece8}</style>
+    <style>
+        html,body{background:#0c0e11;color:#edece8}
+        .bamboo-intro{position:fixed;inset:0;z-index:999;background:#080a0d;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+        .skip-intro .bamboo-intro,.bamboo-intro.is-complete{display:none!important}
+    </style>
+    <script>
+        if ((location.hash && location.hash !== "#top") || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            document.documentElement.classList.add("skip-intro");
+        } else {
+            document.documentElement.classList.add("has-intro");
+        }
+    </script>
+    <noscript><style>.bamboo-intro{display:none!important}</style></noscript>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <noscript><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;500;700&display=swap" rel="stylesheet"></noscript>
-    <link rel="stylesheet" href="styles.css?v=20261108-stat-links">
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Zhi+Mang+Xing&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/lxgw-wenkai-screen-webfont/1.7.0/style.min.css" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://cdnjs.cloudflare.com/ajax/libs/lxgw-wenkai-screen-webfont/1.7.0/style.min.css" rel="stylesheet"></noscript>
+    <link rel="stylesheet" href="styles.css?v=20261130-bamboo-intro">
   <!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"dc0311d6f7ef4c5092635a749c89f8df"}'></script><!-- End Cloudflare Web Analytics -->
 </head>
 <body>
     <a class="skip-link" href="#top">跳至主要内容</a>
+
+    <div class="bamboo-intro" id="bamboo-intro" aria-hidden="true">
+        <canvas class="bamboo-intro-canvas" id="bamboo-intro-canvas"></canvas>
+        <span class="intro-bamboo-flyer" id="intro-bamboo-flyer">竹</span>
+        <div class="bamboo-intro-stage">
+            <div class="intro-poem" id="intro-poem-wrap">
+                <div class="intro-col intro-title-col">
+                    <div class="intro-poem-title">
+                        <span class="intro-bamboo-slot" id="intro-bamboo-slot">竹</span>
+                        <span class="intro-char" data-appear="0.068" data-dur="0.085">里</span>
+                        <span class="intro-char" data-appear="0.091" data-dur="0.085">馆</span>
+                    </div>
+                    <div class="intro-meta" data-appear="0.114" data-dur="0.095">
+                        <span class="intro-author"><span>唐</span><span>·</span><span>王</span><span>维</span></span>
+                        <span class="intro-seal"><span>幽</span><span>篁</span></span>
+                    </div>
+                </div>
+                <div class="intro-col intro-verse-col">
+                    <span class="intro-char" data-appear="0.125" data-dur="0.082">独</span>
+                    <span class="intro-char" data-appear="0.137" data-dur="0.082">坐</span>
+                    <span class="intro-char" data-appear="0.149" data-dur="0.082">幽</span>
+                    <span class="intro-char" data-appear="0.161" data-dur="0.082">篁</span>
+                    <span class="intro-char" data-appear="0.173" data-dur="0.082">里</span>
+                </div>
+                <div class="intro-col intro-verse-col">
+                    <span class="intro-char" data-appear="0.185" data-dur="0.082">弹</span>
+                    <span class="intro-char" data-appear="0.197" data-dur="0.082">琴</span>
+                    <span class="intro-char" data-appear="0.209" data-dur="0.082">复</span>
+                    <span class="intro-char" data-appear="0.221" data-dur="0.082">长</span>
+                    <span class="intro-char" data-appear="0.233" data-dur="0.082">啸</span>
+                </div>
+                <div class="intro-col intro-verse-col">
+                    <span class="intro-char" data-appear="0.245" data-dur="0.082">深</span>
+                    <span class="intro-char" data-appear="0.257" data-dur="0.082">林</span>
+                    <span class="intro-char" data-appear="0.269" data-dur="0.082">人</span>
+                    <span class="intro-char" data-appear="0.281" data-dur="0.082">不</span>
+                    <span class="intro-char" data-appear="0.293" data-dur="0.082">知</span>
+                </div>
+                <div class="intro-col intro-verse-col">
+                    <span class="intro-char" data-appear="0.305" data-dur="0.082">明</span>
+                    <span class="intro-char" data-appear="0.317" data-dur="0.082">月</span>
+                    <span class="intro-char" data-appear="0.329" data-dur="0.082">来</span>
+                    <span class="intro-char" data-appear="0.341" data-dur="0.082">相</span>
+                    <span class="intro-char" data-appear="0.353" data-dur="0.082">照</span>
+                </div>
+            </div>
+            <p class="intro-hint" id="intro-hint">轻点或滑动以拨云</p>
+        </div>
+    </div>
+
     <div class="site-shell">
         <div class="ambient ambient-a" aria-hidden="true"></div>
         <div class="ambient ambient-b" aria-hidden="true"></div>
@@ -43,7 +107,7 @@
             <section class="hero reveal">
                 <div class="hero-copy">
                     <h1 class="hero-title">
-                        <span>音乐、程序、竹林，</span>
+                        <span>音乐、程序、<span class="hero-bamboo" id="hero-bamboo" title="点击重温《竹里馆》">竹</span>林，</span>
                         <span>便是生活。</span>
                     </h1>
                     <div class="hero-intro">
@@ -215,6 +279,6 @@
         </footer>
     </div>
 
-    <script type="module" src="script.js?v=20261125-dldl"></script>
+    <script type="module" src="script.js?v=20261130-bamboo-v2"></script>
 </body>
 </html>

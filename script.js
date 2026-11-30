@@ -1,4 +1,5 @@
 import { stepCovers } from "./cover-physics.mjs?v=20261102-circles";
+import { setupBambooIntro } from "./bamboo-intro.mjs?v=20261130-bamboo-v2";
 
 const musicItems = [
     {
@@ -121,6 +122,13 @@ const musicItems = [
 ];
 
 const onlineProjects = [
+    {
+        title: "雀理 RiichiTrainer",
+        description: "日麻向听与牌效练习",
+        href: "./RiichiTrainer/index.html",
+        tag: "麻将练习",
+        action: "练习",
+    },
     {
         title: "DeepLearningTheDeepLearning",
         description: "交互式可视化神经网络教学模拟器",
@@ -536,8 +544,8 @@ const archiveItems = [
 ];
 
 const featuredProjects = [
-    { ...onlineProjects[0], image: "./Images/deeplearning-preview.svg", imageAlt: "DeepLearningTheDeepLearning 神经网络可视化界面", tag: "" },
-    { ...onlineProjects[1], image: "./Images/fivepiece.svg?v=2", imageAlt: "五子棋棋盘", tag: "" },
+    { ...onlineProjects[0], image: "./Images/riichi-trainer-preview.svg", imageAlt: "雀理麻将牌效练习", tag: "麻将练习" },
+    { ...onlineProjects[1], image: "./Images/deeplearning-preview.svg", imageAlt: "DeepLearningTheDeepLearning 神经网络可视化界面", tag: "" },
 ];
 
 const targetMap = {
@@ -790,6 +798,17 @@ function setupFloatingCovers() {
     });
     draw();
     resume();
+    return () => {
+        if (reducedMotion.matches) return;
+        bodies.forEach((body, i) => {
+            if (body.held) return;
+            const angle = (i * Math.PI * 0.5) + 0.4;
+            body.vx += Math.cos(angle) * 0.24;
+            body.vy += Math.sin(angle) * 0.22;
+            body.spin += (i % 2 ? -1 : 1) * 0.65;
+        });
+        resume();
+    };
 }
 
 function setupMenu() {
@@ -850,6 +869,7 @@ function setupNavigation() {
 }
 
 renderCards();
-setupFloatingCovers();
+const nudgeCovers = setupFloatingCovers();
 setupMenu();
 setupNavigation();
+setupBambooIntro({ onSettle: nudgeCovers });

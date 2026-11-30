@@ -6,8 +6,10 @@
     --muted:#a1a6af;
     --line:#2b2f35;
     --accent:#a9c5fa;
-    --serif:"Noto Serif SC",serif;
-    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --bamboo:#6ea68e;
+    --brush:"Zhi Mang Xing","Xingkai SC","STXingkai","Kaiti SC","STKaiti","KaiTi",serif;
+    --serif:"Cormorant Garamond","Zhi Mang Xing","Xingkai SC","STXingkai","Kaiti SC","STKaiti","KaiTi",serif;
+    --sans:"LXGW WenKai Screen","LXGW WenKai","Kaiti SC","STKaiti","KaiTi",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
     --width:1160px;
 }
 
@@ -156,20 +158,37 @@ main,.site-footer {
 }
 
 .hero-title {
-    font-family:var(--serif);
-    font-weight:500;
-    font-size:clamp(36px,4.1vw,58px);
-    letter-spacing:-.04em;
-    line-height:1.5;
+    font-family:var(--brush);
+    font-weight:400;
+    font-synthesis:none;
+    font-size:clamp(42px,4.6vw,65px);
+    letter-spacing:.03em;
+    line-height:1.42;
     margin:0;
 }
 
-.hero-title span {
+.hero-title>span {
     display:block;
 }
 
-.hero-title span:last-child {
+.hero-title>span:last-child {
     color:var(--muted);
+}
+
+.hero-bamboo {
+    display:inline-block;
+    cursor:pointer;
+    transition:color .35s,text-shadow .35s;
+}
+
+.hero-bamboo:hover {
+    color:#dceee6;
+    text-shadow:0 0 18px rgba(110,166,142,.55),0 0 32px rgba(169,197,250,.32);
+}
+
+.has-intro .hero-bamboo {
+    opacity:0;
+    transition:none;
 }
 
 .hero-intro {
@@ -311,9 +330,12 @@ main,.site-footer {
 }
 
 .section-heading h2 {
-    font-family:var(--serif);
-    font-size:32px;
-    font-weight:500;
+    font-family:var(--brush);
+    font-size:40px;
+    font-weight:400;
+    font-synthesis:none;
+    letter-spacing:.04em;
+    line-height:1.22;
     margin:0;
 }
 
@@ -530,10 +552,12 @@ main,.site-footer {
 }
 
 .story-panel h3 {
-    font-family:var(--serif);
-    font-size:56px;
-    font-weight:500;
-    line-height:1.2;
+    font-family:var(--brush);
+    font-size:66px;
+    font-weight:400;
+    font-synthesis:none;
+    letter-spacing:.06em;
+    line-height:1.18;
     margin:0 0 24px;
 }
 
@@ -553,7 +577,10 @@ main,.site-footer {
 
 .fiction-grid .card-copy h4 {
     font-family:var(--serif);
-    font-size:18px;
+    font-weight:400;
+    font-synthesis:none;
+    font-size:23px;
+    letter-spacing:.02em;
     margin:0;
 }
 
@@ -691,7 +718,7 @@ main,.site-footer {
     }
 
     .hero-title {
-        font-size:38px;
+        font-size:44px;
     }
 
     .hero-stats {
@@ -816,9 +843,9 @@ main,.site-footer {
     }
 
     .hero-title {
-        font-size:clamp(28px,7.6vw,43px);
-        letter-spacing:-.04em;
-        line-height:1.6;
+        font-size:clamp(34px,8.8vw,48px);
+        letter-spacing:.02em;
+        line-height:1.48;
     }
 
     .hero-intro {
@@ -873,7 +900,7 @@ main,.site-footer {
     }
 
     .section-heading h2 {
-        font-size:27px;
+        font-size:33px;
     }
 
     .section-heading p:not(.section-index) {
@@ -980,7 +1007,7 @@ main,.site-footer {
     }
 
     .story-panel h3 {
-        font-size:40px;
+        font-size:48px;
         margin-bottom:14px;
     }
 
@@ -995,7 +1022,7 @@ main,.site-footer {
     }
 
     .fiction-grid .card-copy h4 {
-        font-size:19px;
+        font-size:22px;
     }
 
     .link-list {
@@ -1070,3 +1097,203 @@ main,.site-footer {
 .cover-card.is-dragging { cursor:grabbing; z-index:10; border-color:var(--accent); box-shadow:0 20px 40px -10px #0009,0 0 0 2px #a9c5fa33; }
 
 .cover-card img { border-radius:50%; will-change:transform; }
+
+/* 《竹里馆》入场水墨卷轴 */
+.bamboo-intro {
+    position:fixed;
+    inset:0;
+    z-index:999;
+    background:#080a0d;
+    overflow:hidden;
+    cursor:pointer;
+    user-select:none;
+    -webkit-user-select:none;
+    touch-action:none;
+}
+
+.bamboo-intro.is-ready {
+    background:transparent;
+}
+
+.bamboo-intro.is-releasing {
+    pointer-events:none;
+    cursor:default;
+}
+
+.skip-intro .bamboo-intro,
+.bamboo-intro.is-complete {
+    display:none!important;
+}
+
+.bamboo-intro-canvas {
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    display:block;
+    pointer-events:none;
+}
+
+.bamboo-intro-stage {
+    position:relative;
+    z-index:2;
+    width:100%;
+    height:100%;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    padding:32px 24px 64px;
+    pointer-events:none;
+}
+
+.intro-poem {
+    --column-rule-alpha:0;
+    display:flex;
+    flex-direction:row-reverse;
+    align-items:flex-start;
+    justify-content:center;
+    gap:clamp(14px,3.2vw,42px);
+    transform:translateX(clamp(2px,1.4vw,18px));
+}
+
+.intro-col {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+}
+
+.intro-title-col {
+    gap:16px;
+    margin-left:clamp(4px,1vw,14px);
+}
+
+.intro-poem-title {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:clamp(2px,.6vh,8px);
+    font-family:var(--brush);
+    font-weight:400;
+    font-synthesis:none;
+    font-size:clamp(52px,6.8vw,84px);
+    line-height:1.06;
+    color:var(--text);
+    text-shadow:0 6px 28px rgba(0,0,0,.76);
+}
+
+.intro-bamboo-slot {
+    visibility:hidden;
+    pointer-events:none;
+}
+
+.intro-verse-col {
+    gap:clamp(6px,1.1vh,14px);
+    padding-top:clamp(14px,2.4vh,30px);
+    padding-right:clamp(14px,2.8vw,38px);
+    border-right:1px solid rgba(237,236,232,var(--column-rule-alpha,0));
+}
+
+.intro-verse-col .intro-char {
+    font-family:var(--brush);
+    font-weight:400;
+    font-synthesis:none;
+    font-size:clamp(30px,3.7vw,48px);
+    line-height:1.12;
+    color:#e9e7e1;
+    text-shadow:0 4px 22px rgba(0,0,0,.8);
+}
+
+.intro-char,
+.intro-meta {
+    opacity:0;
+    will-change:transform,opacity,filter;
+}
+
+.intro-meta {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:12px;
+    margin-top:4px;
+}
+
+.intro-author {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:3px;
+    font-family:var(--sans);
+    font-size:clamp(13px,1.35vw,16px);
+    color:var(--muted);
+    line-height:1.15;
+}
+
+.intro-seal {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    width:26px;
+    height:36px;
+    padding:2px 0;
+    border-radius:3px;
+    background:rgba(166,50,38,.86);
+    border:1px solid rgba(236,152,138,.42);
+    box-shadow:inset 0 0 0 1px rgba(36,8,6,.36),0 4px 14px rgba(0,0,0,.52);
+    color:#f6ede8;
+    font-family:var(--brush);
+    font-weight:400;
+    font-synthesis:none;
+    font-size:14px;
+    line-height:1.02;
+}
+
+.intro-bamboo-flyer {
+    position:fixed;
+    left:0;
+    top:0;
+    z-index:4;
+    margin:0;
+    padding:0;
+    font-family:var(--brush);
+    font-weight:400;
+    font-synthesis:none;
+    color:var(--text);
+    pointer-events:none;
+    transform-origin:50% 50%;
+    opacity:0;
+    will-change:transform,opacity,filter;
+}
+
+.intro-hint {
+    position:absolute;
+    bottom:clamp(22px,4.2vh,42px);
+    left:50%;
+    transform:translateX(-50%);
+    margin:0;
+    font-family:var(--sans);
+    font-size:13px;
+    letter-spacing:.24em;
+    color:var(--muted);
+    opacity:0;
+    white-space:nowrap;
+    pointer-events:none;
+}
+
+@media(max-width:680px) {
+    .intro-poem {
+        gap:12px;
+        transform:none;
+    }
+
+    .intro-verse-col {
+        padding-right:12px;
+    }
+
+    .intro-seal {
+        width:23px;
+        height:32px;
+        font-size:12px;
+    }
+}

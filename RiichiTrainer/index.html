@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="日本麻将听牌、一向听、两向听与混合盲测练习器。">
+  <title>雀理 RiichiTrainer</title>
+  <link rel="stylesheet" href="styles.css">
+  <!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"dc0311d6f7ef4c5092635a749c89f8df"}'></script><!-- End Cloudflare Web Analytics -->
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand-wrap">
+        <a class="brand-badge" href="../index.html" aria-label="返回主站">
+          <img src="tiles/Hatsu.svg" alt="">
+        </a>
+        <h1 class="brand-title">雀理 <span class="brand-sub">RiichiTrainer</span></h1>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="stat-pill">
+          <span><strong id="statTotal">0</strong> 题</span>
+          <span><strong id="statPerfect">0%</strong></span>
+          <span>连胜 <strong id="statStreak">0</strong></span>
+        </div>
+        <button id="btnCustomHand" class="ghost-btn" type="button">牌谱</button>
+        <button id="btnMistakes" class="ghost-btn" type="button">
+          错题 <span id="mistakeCount" class="count-badge">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Mode & Flavor Controls -->
+    <section class="control-bar" aria-label="模式设置">
+      <span class="control-label">设置：</span>
+      <div class="segmented" id="modeTabs" role="tablist">
+        <button class="seg-btn active" data-mode="tenpai" role="tab" aria-selected="true" type="button">听牌</button>
+        <button class="seg-btn" data-mode="iishanten" role="tab" aria-selected="false" type="button">一向听</button>
+        <button class="seg-btn" data-mode="ryanshanten" role="tab" aria-selected="false" type="button">两向听</button>
+        <button class="seg-btn" data-mode="mixed" role="tab" aria-selected="false" type="button">混合</button>
+      </div>
+
+      <div class="segmented segmented-sm" id="flavorTabs">
+        <button class="seg-btn active" data-flavor="standard" type="button">三色</button>
+        <button class="seg-btn" data-flavor="chinitsu" type="button">清一色</button>
+        <button class="seg-btn" data-flavor="honitsu" type="button">混一色</button>
+        <button class="seg-btn" data-flavor="tanyao" type="button">断幺</button>
+      </div>
+
+      <div class="control-toggles">
+        <label class="toggle-chip">
+          <input id="optSort" type="checkbox" checked>
+          <span>理牌</span>
+        </label>
+        <label class="toggle-chip">
+          <input id="optTimer" type="checkbox">
+          <span>25s</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Main Felt Table -->
+    <main class="table-stage">
+      <div class="stage-meta">
+        <div class="stage-tools">
+          <button id="btnCopyNotation" class="mini-btn" type="button">
+            <code id="notationText">---</code>
+          </button>
+          <button id="btnRevealDirect" class="mini-btn" type="button">答案</button>
+          <button id="btnNextPuzzle" class="primary-btn btn-sm" type="button">下一题 →</button>
+          <span id="timerDisplay" class="timer-pill" hidden>25.0s</span>
+        </div>
+      </div>
+
+      <div id="timerBarWrap" class="timer-bar-wrap" hidden>
+        <div id="timerBar" class="timer-bar"></div>
+      </div>
+
+      <!-- Initial 13-tile Hand (Zero extra hint text) -->
+      <div class="hand-tray-wrap">
+        <div class="hand-tray" id="handTray" aria-label="当前手牌"></div>
+      </div>
+
+      <!-- Mixed Mode Shanten Choice -->
+      <section id="mixedPanel" class="panel-card" hidden>
+        <div class="mixed-choices" id="mixedChoices">
+          <button class="choice-card" data-shanten="0" type="button"><strong>听牌</strong></button>
+          <button class="choice-card" data-shanten="1" type="button"><strong>一向听</strong></button>
+          <button class="choice-card" data-shanten="2" type="button"><strong>两向听</strong></button>
+          <button class="choice-card" data-shanten="3" type="button" id="choiceNoten"><strong>不听</strong></button>
+        </div>
+        <div id="mixedFeedback" class="feedback-banner" hidden></div>
+      </section>
+
+      <!-- Minimal Recursive Flow Workspace: 摸 / 打 / 听 + Center 胡 -->
+      <section id="flowPanel" class="flow-panel" hidden>
+        <div id="orderBar" class="order-bar" hidden>
+          <div class="segmented segmented-sm" id="orderTabs">
+            <button class="seg-btn active" data-order="draw-first" type="button">摸 → 打</button>
+            <button class="seg-btn" data-order="discard-first" type="button">打 → 摸</button>
+          </div>
+        </div>
+        <div id="flowRows" class="flow-rows"></div>
+
+        <div class="hu-stage">
+          <button id="btnHuSubmit" class="hu-btn" type="button" aria-label="胡（提交判定）">胡</button>
+        </div>
+      </section>
+
+      <!-- Full Analysis Panel (shown after 胡 or 答案) -->
+      <section id="analysisPanel" class="analysis-panel" hidden>
+        <div class="panel-head">
+          <h2 id="analysisTitle">牌理对照</h2>
+          <button id="btnNextFromAnalysis" class="primary-btn btn-sm" type="button">下一题 →</button>
+        </div>
+        <div id="analysisBody" class="analysis-body"></div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <a href="https://github.com/FluffyStuff/riichi-mahjong-tiles" target="_blank" rel="noopener noreferrer">SVG Tiles: CC0 1.0</a>
+    </footer>
+  </div>
+
+  <!-- Floating Bottom Mahjong Keyboard Drawer -->
+  <aside id="mjKeyboard" class="mj-keyboard" aria-label="麻将键盘">
+    <button id="btnToggleKeyboard" class="mj-kb-handle" type="button" aria-expanded="false">
+      <span class="mj-kb-arrow" aria-hidden="true">▲</span>
+      <span>麻将键盘</span>
+    </button>
+    <div id="mjKeyboardBody" class="mj-kb-body" hidden></div>
+  </aside>
+
+  <!-- Modal: Tile Picker Popup (4-suit full pool OR current 14/15-tile hand) -->
+  <div id="pickerModal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-picker" role="dialog" aria-modal="true">
+      <div class="modal-picker-top">
+        <span id="pickerModalKanji" class="modal-kanji">摸</span>
+        <button class="icon-close" data-close-modal="pickerModal" type="button" aria-label="关闭">×</button>
+      </div>
+      <div id="pickerModalHandRef" class="modal-hand-ref" hidden></div>
+      <div id="pickerModalPairBar" class="modal-pair-bar" hidden></div>
+      <div id="pickerModalBody" class="modal-picker-body"></div>
+      <div class="modal-actions">
+        <button id="btnConfirmPicker" class="primary-btn btn-sm" data-close-modal="pickerModal" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Custom Hand Input -->
+  <div id="customModal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3>自定义牌谱</h3>
+        <button class="icon-close" data-close-modal="customModal" type="button" aria-label="关闭">×</button>
+      </div>
+      <input id="customInput" class="text-input" type="text" placeholder="2334456m345p678s" autocomplete="off">
+      <div class="example-chips">
+        <button class="mini-btn" data-example="1112345678999m" type="button">九莲</button>
+        <button class="mini-btn" data-example="2334456m345p678s" type="button">三面</button>
+        <button class="mini-btn" data-example="2334m456p225678s" type="button">一向听</button>
+        <button class="mini-btn" data-example="123467m246p3588s" type="button">两向听</button>
+      </div>
+      <p id="customError" class="error-text" hidden></p>
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal="customModal" type="button">取消</button>
+        <button id="btnLoadCustom" class="primary-btn" type="button">加载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Mistakes Book -->
+  <div id="mistakesModal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-wide" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3>错题本</h3>
+        <button class="icon-close" data-close-modal="mistakesModal" type="button" aria-label="关闭">×</button>
+      </div>
+      <div id="mistakesList" class="mistakes-list"></div>
+      <div class="modal-actions">
+        <button id="btnClearMistakes" class="ghost-btn" type="button">清空</button>
+        <button class="primary-btn" data-close-modal="mistakesModal" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
