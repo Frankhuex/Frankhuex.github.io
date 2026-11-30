@@ -1182,6 +1182,10 @@ body.is-dragging-tile * {
   border: 1px solid var(--border);
 }
 
+.modal-pair-bar[hidden] {
+  display: none;
+}
+
 .pair-staging {
   display: inline-flex;
   align-items: center;
@@ -1874,4 +1878,55 @@ body.is-dragging-tile * {
   outline: 3px solid var(--accent, #f0cf78);
   outline-offset: 2px;
   box-shadow: 0 0 12px rgba(240, 207, 120, 0.65);
+}
+
+.mj-tile.tile-selection-discard {
+  outline-color: #ff7b7b;
+  box-shadow: 0 0 12px rgba(255, 123, 123, 0.65);
+}
+.mj-tile.tile-selection-draw {
+  outline-color: #f0cf78;
+  box-shadow: 0 0 12px rgba(240, 207, 120, 0.65);
+}
+.mj-tile.tile-selection-wait {
+  outline-color: #34d399;
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.65);
+}
+
+.mj-tile.tile-selection-discard::before {
+  content: "打";
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ff7b7b;
+  color: #161d19;
+  font-size: 0.64rem;
+  font-weight: 800;
+  line-height: 1.35;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  z-index: 3;
+}
+
+.mj-tile.tile-selection-wait {
+  background: linear-gradient(180deg, #f1fff8 0%, #c6efdd 100%);
+}
+
+.mj-tile.tile-selection-wait::before {
+  content: "听";
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #34d399;
+  color: #161d19;
+  font-size: 0.64rem;
+  font-weight: 800;
+  line-height: 1.35;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  z-index: 3;
 }

@@ -373,7 +373,7 @@
     if (node.selected.has(key)) return;
     node.selected.add(key);
     node.selectedList.push(key);
-    if (node.role !== 'wait' && !isItemInvalidForNode(node, key)) {
+    if (!isItemInvalidForNode(node, key)) {
       node.expandedKey = key;
     }
   }
@@ -385,7 +385,7 @@
     if (idx >= 0) node.selectedList.splice(idx, 1);
     if (node.expandedKey === key) {
       node.expandedKey = null;
-      if (node.role !== 'wait') {
+      {
         for (let i = node.selectedList.length - 1; i >= 0; i--) {
           const cand = node.selectedList[i];
           if (!isItemInvalidForNode(node, cand)) {
@@ -769,7 +769,7 @@
     dom.handTray.innerHTML = '';
     const highlights = selectedHandHighlights(state.rootNode && state.rootNode.role === 'discard' ? state.rootNode : null);
     state.displayTiles.forEach(tid => {
-      const tileEl = createTileEl(tid, 'tile-lg', highlights(tid) ? 'tile-selection-highlight' : '');
+      const tileEl = createTileEl(tid, 'tile-lg', highlights(tid) ? 'tile-selection-highlight tile-selection-discard' : '');
       attachDragSource(tileEl, [tid]);
       dom.handTray.appendChild(tileEl);
     });
@@ -908,7 +908,16 @@
       }
       rows.push(cur);
 
-      if (cur.role === 'wait') break; // '听' row never recurses
+      // Keep an existing activation; otherwise activate the newest usable item.
+      if (cur.expandedKey === null) {
+        const firstKey = cur.selectedList.slice().reverse().find(key => !isItemInvalidForNode(cur, key));
+        if (firstKey !== undefined) cur.expandedKey = firstKey;
+        else if (state.submitted && cur.role === 'wait' && cur.eval && cur.eval.missed.length) {
+          cur.expandedKey = cur.eval.missed[0];
+        }
+      }
+
+      if (cur.role === 'wait') break; // '听' previews the completed hand without recursing
 
       let canExpand = cur.expandedKey !== null &&
         !isItemInvalidForNode(cur, cur.expandedKey) &&
@@ -1009,10 +1018,13 @@
 
     // Determine which indices are newly drawn (for golden "摸" badge)
     const acquiredIndices = new Set();
-    if (childNode.drawnTiles && childNode.drawnTiles.length > 0) {
+    const incomingRole = childNode.parentNode && childNode.parentNode.role;
+    const incomingTiles = (incomingRole === 'draw' || incomingRole === 'wait') && childNode.parentKey !== null
+      ? parseItemKey(childNode.parentKey) : (childNode.drawnTiles || []);
+    if (incomingTiles.length > 0) {
       if (state.autoSort) {
         const need = {};
-        childNode.drawnTiles.forEach(t => { need[t] = (need[t] || 0) + 1; });
+        incomingTiles.forEach(t => { need[t] = (need[t] || 0) + 1; });
         for (let i = tiles.length - 1; i >= 0; i--) {
           if (need[tiles[i]] > 0) {
             acquiredIndices.add(i);
@@ -1020,7 +1032,7 @@
           }
         }
       } else {
-        const start = tiles.length - childNode.drawnTiles.length;
+        const start = tiles.length - incomingTiles.length;
         for (let i = start; i < tiles.length; i++) acquiredIndices.add(i);
       }
     }
@@ -1046,7 +1058,10 @@
       (childNode.parentNode.role === 'draw' || childNode.parentNode.role === 'wait');
     tiles.forEach((tid, i) => {
       const isAcq = acquiredIndices.has(i);
-      const tEl = createTileEl(tid, 'tile-sm', `${isAcq ? 'tile-acquired' : ''}${(highlights(tid) || (highlightAcquired && isAcq)) ? ' tile-selection-highlight' : ''}`);
+      const isDiscard = highlights(tid);
+      const highlightClass = isDiscard ? ' tile-selection-highlight tile-selection-discard'
+        : highlightAcquired && isAcq ? ` tile-selection-highlight tile-selection-${incomingRole}` : '';
+      const tEl = createTileEl(tid, 'tile-sm', `${isAcq ? 'tile-acquired' : ''}${highlightClass}`);
       attachDragSource(tEl, [tid]);
       tray.appendChild(tEl);
     });
@@ -1178,7 +1193,7 @@
       tileBtn.type = 'button';
       tileBtn.className = `slot-tile-btn${isPair ? ' is-pair' : ''}${isLeafRow ? ' is-leaf' : ''}${isInvalid ? ' is-invalid' : ''}${isCopySelf ? ' is-copy-self' : ''}`;
 
-      const isExpanded = !isLeafRow && !isInvalid && node.expandedKey === key;
+      const isExpanded = !isInvalid && node.expandedKey === key;
       if (isExpanded) tileBtn.classList.add('is-expanded');
 
       // Grading styles after submit
