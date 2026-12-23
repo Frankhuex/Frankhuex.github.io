@@ -1,5 +1,5 @@
 import {partAtReadingLine} from './reader-position.js?v=20261115-toc-same-line';
-import {progressKey, escapeHtml} from './library.js?v=20261115-punctuation';
+import {progressKey, escapeHtml} from './library.js?v=20261223-daofu3';
 import {highlight} from './search.js?v=20261115-codeblock-restored';
 import {read, save} from './settings.js?v=20261105-settings2';
 import {mountComments} from './comments.js?v=20261116-comments';

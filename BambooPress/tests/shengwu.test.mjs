@@ -5,7 +5,7 @@ import {books} from '../books.js';
 import {findBook, loadBook, searchLibrary} from '../library.js?v=20261115-punctuation';
 import {search} from '../search.js?v=20261115-codeblock-restored';
 
-assert.equal(books[0].id, 'shengwu');
+assert.ok(books.some(book => book.id === 'shengwu'));
 
 const novel = await loadBook(findBook('shengwu'));
 const wuli = await loadBook(findBook('wuli'));

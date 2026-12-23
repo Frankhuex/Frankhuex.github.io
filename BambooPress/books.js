@@ -1,3 +1,4 @@
+import daofu from './books/daofu.json?v=20261223-daofu3' with {type: 'json'};
 import hummingbird from './books/hummingbird.json?v=20261115-hummingbird-clean' with {type: 'json'};
 import heitonghua from './books/heitonghua.json?v=20261115-heitonghua-color' with {type: 'json'};
 import wuli from './books/wuli.json?v=20261115-punctuation' with {type: 'json'};
@@ -17,6 +18,7 @@ function register(novel, compatibility) {
 }
 
 export const books = [
+  register(daofu),
   register(shengwu),
   register(terry),
   register(hummingbird),

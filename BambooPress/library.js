@@ -1,4 +1,4 @@
-import {books} from './books.js?v=20261116-terry';
+import {books} from './books.js?v=20261223-daofu3';
 
 export function findBook(id) {
   return id ? books.find(book => book.id === id || book.previousIds?.includes(id)) : books.find(book => book.legacyDefault);
