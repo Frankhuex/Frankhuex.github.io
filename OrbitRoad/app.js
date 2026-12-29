@@ -64,16 +64,38 @@ function decode() {
     }
   return (n * 360) / 4096;
 }
-function sample(t) {
+// Both the video frame and road use the inverse V2 rotation (positive right).
+function alignVideo() {
+  if (!rect || video.readyState < 2) return null;
   const raw = decode();
-  if (raw === null || t <= lastFrame) return;
+  if (raw === null) return null;
+  const correction = -raw;
+  $("videoFrame").style.rotate = correction + "deg";
+  return correction;
+}
+function layoutVideo() {
+  const [x, y, w, h] = rect;
+  const diagonal = Math.hypot(w, h);
+  const frame = $("videoFrame");
+  frame.style.width = (100 * w / diagonal) + "%";
+  frame.style.height = (100 * h / diagonal) + "%";
+  Object.assign(video.style, {
+    width: (100 * video.videoWidth / w) + "%",
+    height: (100 * video.videoHeight / h) + "%",
+    left: (-100 * x / w) + "%",
+    top: (-100 * y / h) + "%",
+  });
+  alignVideo();
+}
+function sample(t, correction) {
+  if (correction === null || t <= lastFrame) return;
   if (!path.length) {
     origin = kind === "file" ? 0 : t;
-    unwrapped = unwrapDegrees(raw);
+    unwrapped = unwrapDegrees(correction);
     append(unwrapped);
     lastFrame = origin;
   }
-  const target = unwrapDegrees(raw, unwrapped);
+  const target = unwrapDegrees(correction, unwrapped);
   const delta = target - unwrapped;
   while (path.length / 60 <= t - origin) {
     let u = (path.length / 60 + origin - lastFrame) / (t - lastFrame);
@@ -159,7 +181,8 @@ function screen(home) {
     !home && (kind === "file" || kind === "live"),
   );
   const editing = kind === "replay" || kind === "demo";
-  $("hideUI").hidden = !editing || home;
+  $("hideUI").hidden = home || (!editing && !recording);
+  $("toggleVideo").hidden = home || !recording;
   $("gainControl").hidden = editing;
   $("speedControl").hidden = kind !== "file";
   for (const slider of sliders) slider.sync(editing);
@@ -208,6 +231,7 @@ $("watch").onclick = () => {
   video?.pause();
   silentPaused = true;
   if (video) video.currentTime = 0;
+  if (recording && !video.seeking) alignVideo();
   time = 0;
   screen(false);
   update(0);
@@ -286,7 +310,6 @@ function fallbackDemo() {
 }
 function finish() {
   if (kind === "file") {
-    video.cancelVideoFrameCallback(frameId);
     if (path.length) {
       const end = video.currentTime;
       while (total() < end) append(unwrapped);
@@ -330,7 +353,9 @@ async function start(v, k, file) {
   screen(false);
   v.muted = k === "live" && !v.srcObject.getAudioTracks().length;
   $("pip").hidden = false;
-  $("pip").append(v);
+  $("videoFrame").append(v);
+  $("videoFrame").style.rotate = "0deg";
+  showVideo(true);
   $("sound").disabled = v.muted;
   $("sound").textContent = v.muted ? "未共享音频" : "静音";
   v.playbackRate = 1;
@@ -365,9 +390,18 @@ async function start(v, k, file) {
     $("play").disabled = k === "live";
     rect = [0, 0, v.videoWidth, v.videoHeight];
     restart();
+    layoutVideo();
+    v.addEventListener("seeked", () => {
+      if (video === v && !currentRace()) alignVideo();
+    });
     function next(now, meta) {
       if (video !== v) return;
-      if (!isPaused()) sample(meta.mediaTime);
+      if (kind !== "replay") {
+        const correction = alignVideo();
+        if (!isPaused()) sample(meta.mediaTime, correction);
+      } else if (!currentRace() && !document.body.classList.contains("home")) {
+        alignVideo();
+      }
       frameId = v.requestVideoFrameCallback(next);
     }
     frameId = v.requestVideoFrameCallback(next);
@@ -459,6 +493,7 @@ $("apply").onclick = () => {
   $("crop").close();
   if (video) {
     rect = selection;
+    layoutVideo();
     restart();
     if (kind === "file") {
       playRequest++;
@@ -474,6 +509,12 @@ function view(i) {
     b.onclick = () => view(j);
   });
 }
+function showVideo(visible) {
+  $("pip").classList.toggle("videoOff", !visible);
+  $("toggleVideo").textContent = visible ? "隐藏小窗" : "显示小窗";
+  $("toggleVideo").setAttribute("aria-pressed", String(visible));
+}
+$("toggleVideo").onclick = () => showVideo($("pip").classList.contains("videoOff"));
 $("hideUI").onclick = () => document.body.classList.add("cleanView");
 $("space").addEventListener("click", () => document.body.classList.remove("cleanView"));
 $("help").onclick = () => message("");

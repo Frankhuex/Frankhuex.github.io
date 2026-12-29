@@ -91,7 +91,8 @@
       <button id="home">‹　主菜单</button><b id="pageName">轨道预览与编辑</b>
       <nav>
         <button id="live" class="primary" hidden>结束捕获</button
-        ><button id="hideUI" hidden title="点击画面任意位置恢复界面">隐藏界面</button>
+        ><button id="toggleVideo" hidden aria-pressed="true">隐藏小窗</button>
+        <button id="hideUI" hidden title="点击画面任意位置恢复界面">隐藏界面</button>
         <button id="help" aria-label="操作指南">?</button>
       </nav>
     </header>
@@ -141,7 +142,10 @@
       </dl>
       <output id="replayGems" hidden></output>
     </aside>
-    <div id="pip" hidden><button id="sound">静音</button></div>
+    <div id="pip" hidden>
+      <div id="videoFrame"></div>
+      <button id="sound">静音</button>
+    </div>
     <footer>
       <section>
         <button id="raceHere" class="primary" hidden>开始挑战</button>

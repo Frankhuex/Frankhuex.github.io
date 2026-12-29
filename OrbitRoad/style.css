@@ -190,42 +190,41 @@ select {
 #pip {
   position: fixed;
   right: 4%;
-  top: max(15%, 94px);
-  width: clamp(170px, 23vw, 420px);
-  border-radius: 12px;
+  top: max(14%, 86px);
+  width: min(28vw, 40vh, 440px);
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+#videoFrame {
+  position: absolute;
+  top: calc(50% + 36px);
+  left: 50%;
+  translate: -50% -50%;
   overflow: hidden;
-  border: 1px solid #abcfff55;
+  border-radius: clamp(8px, 1vw, 16px);
+  box-shadow: 0 0 0 1px #b0efff88, 0 6px 24px #03062299;
   background: #050820;
 }
-#pip video {
-  display: block;
-  width: 100%;
-  max-height: 28vh;
-}
+#videoFrame video { position: absolute; }
+#pip.videoOff #videoFrame, #pip.audioOnly #videoFrame { opacity: 0; }
 #sound {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
+  right: 0;
+  top: 0;
+  pointer-events: auto;
   font-size: 12px;
   padding: 5px 9px;
-  z-index: 1;
+}
+@media (max-width: 960px) {
+  #pageName { display: none; }
 }
 @media (max-width: 680px) {
-  #pip {
-    top: 132px;
-    width: 45vw;
-  }
-  #pip video {
-    max-height: 18vh;
-  }
+  #pip { width: min(47vw, 39vh); }
+  header, header nav { gap: 4px; }
+  header button { padding-inline: 6px; }
 }
-#pip.audioOnly {
-  width: auto;
-  background: none;
-  border: 0;
-}
-.audioOnly #sound {
-  position: static;
+@media (max-width: 360px) {
+  header nav button { padding-inline: 4px; }
 }
 section {
   flex-wrap: wrap;
@@ -483,7 +482,8 @@ aside label.toggle {
   footer button, #views button { padding: 6px 8px; font-size: 12px; }
   body:not(.racing) article { padding: 4px 9px; gap: 7px; }
 }
-body.cleanView > :not(#space) {
+body.cleanView > :not(#space, #pip),
+body.cleanView #sound {
   display: none !important;
 }
 body.cleanView #space {
