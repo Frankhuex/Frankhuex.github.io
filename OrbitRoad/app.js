@@ -1,13 +1,17 @@
+import { DEFAULT_SPEED, DEFAULT_GAIN, unwrapDegrees } from "./steering.js";
 import {
   setupRace,
   offerRace,
   raceFrame,
-  raceRate,
+  currentRace,
+  pauseDriver,
+  clockText,
   raceState,
 } from "./race-ui.js";
+import { detect, makeGems } from "./racing.js";
 import { extractAudio, pack, unpack } from "./project.js";
 import { listen, detach, sampleAudio, levels } from "./spectrum.js";
-let recording, projectAudio;
+let recording, projectAudio, loadId = 0;
 import {
   append,
   restore,
@@ -65,12 +69,12 @@ function sample(t) {
   if (raw === null || t <= lastFrame) return;
   if (!path.length) {
     origin = kind === "file" ? 0 : t;
-    unwrapped = ((raw + 180) % 360) - 180;
+    unwrapped = unwrapDegrees(raw);
     append(unwrapped);
     lastFrame = origin;
   }
-  let delta = ((((raw - unwrapped) % 360) + 540) % 360) - 180;
-  const target = unwrapped + delta;
+  const target = unwrapDegrees(raw, unwrapped);
+  const delta = target - unwrapped;
   while (path.length / 60 <= t - origin) {
     let u = (path.length / 60 + origin - lastFrame) / (t - lastFrame);
     append(unwrapped + delta * Math.max(0, u));
@@ -83,6 +87,7 @@ function sample(t) {
 // Only the demo and audio-free replay need a separate playback clock.
 let playRequest = 0;
 function isPaused() {
+  if (currentRace()) return currentRace().paused;
   return video ? video.paused || video.ended : silentPaused;
 }
 function syncButton() {
@@ -90,56 +95,95 @@ function syncButton() {
   const icon = isPaused() ? "▶" : "Ⅱ";
   if (button.textContent !== icon) button.textContent = icon;
 }
-function disconnect() {
+function stopPlayback() {
   playRequest++;
+  video?.pause();
   detach();
+  silentPaused = true;
+}
+function resetPlayback() {
+  stopPlayback();
+  time = 0;
+  if (video && !video.srcObject) {
+    // Discard queued samples and pending seeks, retaining the project URL.
+    video.preload = "metadata";
+    video.load();
+  }
+}
+function disconnect() {
+  stopPlayback();
   recording = projectAudio = null;
+  beatTask = gemCache = null;
+  accents = [];
   $("pip").classList.remove("audioOnly");
   if (!video) return;
   let old = video;
   video = null;
   old.cancelVideoFrameCallback?.(frameId);
   old.srcObject?.getTracks().forEach((t) => t.stop());
-  if (old.src) URL.revokeObjectURL(old.src);
-  old.pause();
+  const url = old.src;
+  old.onended = old.onloadeddata = old.onerror = null;
+  old.srcObject = null;
+  old.removeAttribute("src");
+  old.load();
+  if (url) URL.revokeObjectURL(url);
   old.remove();
   $("pip").hidden = true;
 }
+// Use the same discrete options as paving and project import.
+const sliders = ["gain", "speed"].map((name) => {
+  const select = $(name);
+  const range = $(name + "Range");
+  const output = $(name + "Readout");
+  range.max = select.options.length - 1;
+  function sync(visible) {
+    range.parentElement.hidden = !visible;
+    range.value = select.selectedIndex;
+    output.value = select.selectedOptions[0].text;
+    range.setAttribute("aria-valuetext", output.value);
+  }
+  range.oninput = () => {
+    select.selectedIndex = range.valueAsNumber;
+    sync(true);
+    if (name === "gain") setGain(parseFloat(select.value));
+    else setSpeed(Number(select.value));
+  };
+  return { sync };
+});
 let trackName = "星环练习航线";
 function screen(home) {
+  document.body.classList.remove("cleanView");
   document.body.classList.toggle("home", home);
   document.body.classList.toggle(
     "editing",
     !home && (kind === "file" || kind === "live"),
   );
-  document.body.classList.toggle(
-    "tuning",
-    !home && (kind === "file" || kind === "live"),
-  );
+  const editing = kind === "replay" || kind === "demo";
+  $("hideUI").hidden = !editing || home;
+  $("gainControl").hidden = editing;
+  $("speedControl").hidden = kind !== "file";
+  for (const slider of sliders) slider.sync(editing);
   if (kind === "replay" && $("leave").open) $("leave").close();
   $("live").hidden = kind !== "live";
   $("pageName").textContent =
-    kind === "file" ? "录像铺路" : kind === "live" ? "实时铺路" : "轨道回放";
+    kind === "file" ? "录像铺路" : kind === "live" ? "实时铺路" : "轨道预览与编辑";
   $("trackName").textContent = trackName;
   $("routeLabel").textContent = trackName;
   $("begin").hidden = kind !== "file";
   if (home) {
     $("trackStats").textContent =
       stamp(total()) +
-      "　/　" +
+      "　" +
       ((total() * speed) / 1000).toFixed(2) +
-      " km　/　" +
+      " km　" +
       speed +
       " m/s";
     view(0);
   }
 }
 function goHome() {
-  video?.pause();
-  if (kind === "replay") {
-    time = 0;
-    if (video) video.currentTime = 0;
-  }
+  $("play").disabled = false;
+  resetPlayback();
   silentPaused = kind !== "demo";
   screen(true);
 }
@@ -156,15 +200,17 @@ $("discard").onclick = () => {
   demo();
 };
 $("stay").onclick = () => $("leave").close();
-$("adjust").onclick = () => document.body.classList.toggle("tuning");
 $("guide").onclick = () => message("");
 $("expand").onclick = () => $("full").click();
 $("raceHere").onclick = () => $("challenge").click();
 $("watch").onclick = () => {
-  screen(false);
+  playRequest++;
+  video?.pause();
+  silentPaused = true;
   if (video) video.currentTime = 0;
   time = 0;
-  if (isPaused()) $("play").click();
+  screen(false);
+  update(0);
 };
 $("build").onclick = () => {
   $("capture").disabled = !navigator.mediaDevices?.getDisplayMedia;
@@ -176,7 +222,6 @@ $("capture").onclick = () => {
 };
 $("begin").onclick = () => {
   if (!$("play").disabled) {
-    document.body.classList.remove("tuning");
     $("play").click();
   }
 };
@@ -188,7 +233,9 @@ function setKind(k) {
   lastFrame = -Infinity;
   resetPath();
   $("speedControl").hidden = k !== "file";
-  setSpeed(30);
+  setSpeed(DEFAULT_SPEED);
+  setGain(DEFAULT_GAIN);
+  $("gain").value = DEFAULT_GAIN + "×";
   $("speed").value = String(speed);
   $("export").hidden = true;
   $("saveProject").hidden = true;
@@ -200,7 +247,29 @@ function setKind(k) {
   $("play").style.visibility = k === "live" ? "hidden" : "";
   view(0);
 }
-function demo() {
+async function demo() {
+  disconnect();
+  const ticket = ++loadId;
+  $("trackName").textContent = "正在载入示例赛道…";
+  $("trackStats").textContent = "";
+  $("challenge").disabled = $("watch").disabled = $("reset").disabled = true;
+  document.body.classList.add("home");
+  document.body.classList.remove("editing");
+  try {
+    const response = await fetch("./sample.orbit");
+    if (!response.ok) throw Error("示例赛道暂时不可用");
+    const file = await response.blob();
+    if (ticket === loadId) await loadProject(file, ticket, true);
+  } catch (error) {
+    if (ticket === loadId) {
+      console.warn(error);
+      fallbackDemo();
+    }
+  } finally {
+    $("challenge").disabled = $("watch").disabled = $("reset").disabled = false;
+  }
+}
+function fallbackDemo() {
   disconnect();
   setKind("demo");
   for (let i = 0; i <= 7200; i++) {
@@ -222,6 +291,7 @@ function finish() {
       const end = video.currentTime;
       while (total() < end) append(unwrapped);
     }
+    stopPlayback();
   } else disconnect();
   kind = "replay";
   offerRace(path.length > 30);
@@ -234,7 +304,7 @@ function finish() {
   $("live").textContent = "◎　实时捕获";
   $("play").disabled = $("seek").disabled = false;
   $("play").style.visibility = "";
-  $("status").textContent = "轨迹回放";
+  $("status").textContent = "轨道预览";
   screen(false);
   view(1);
   update(0);
@@ -251,6 +321,7 @@ function restart() {
   $("status").textContent = kind === "file" ? "等待播放" : "等待 V2 色块";
 }
 async function start(v, k, file) {
+  loadId++;
   disconnect();
   video = v;
   recording = file;
@@ -403,6 +474,8 @@ function view(i) {
     b.onclick = () => view(j);
   });
 }
+$("hideUI").onclick = () => document.body.classList.add("cleanView");
+$("space").addEventListener("click", () => document.body.classList.remove("cleanView"));
 $("help").onclick = () => message("");
 $("reset").onclick = demo;
 $("speed").onchange = (event) => {
@@ -469,47 +542,51 @@ $("projectFile").onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
-  const previous = video;
   try {
-    const { road, audio, player } = await unpack(file);
-    const gain = Array.from($("gain").options).find(
-      (o) => parseFloat(o.value) === road.sensitivity,
-    );
-    if (
-      !gain ||
-      !Array.from($("speed").options).some(
-        (o) => Number(o.value) === road.horizontalMetersPerSecond,
-      )
-    ) {
-      URL.revokeObjectURL(player.src);
-      throw Error("工程参数无效。");
-    }
-    if (video !== previous) {
-      URL.revokeObjectURL(player.src);
-      return;
-    }
-    disconnect();
-    setKind("replay");
-    video = player;
-    projectAudio = audio;
-
-    $("gain").value = gain.value;
-    setGain(road.sensitivity);
-    setSpeed(road.horizontalMetersPerSecond);
-    restore(road.points);
-    $("pip").hidden = false;
-    $("pip").classList.add("audioOnly");
-    $("sound").disabled = false;
-    $("sound").textContent = "静音";
-    $("export").hidden = $("saveProject").hidden = false;
-    $("status").textContent = "工程回放";
-    trackName = file.name.replace(/\.orbit$/i, "");
-    screen(true);
-    update(0);
+    await loadProject(file, ++loadId);
   } catch (e) {
     message("工程导入失败。" + e.message);
   }
 };
+async function loadProject(file, ticket, sample = false) {
+  const { road, audio, player } = await unpack(file);
+  const gain = Array.from($("gain").options).find(
+    (o) => parseFloat(o.value) === road.sensitivity,
+  );
+  if (
+    !gain ||
+    !Array.from($("speed").options).some(
+      (o) => Number(o.value) === road.horizontalMetersPerSecond,
+    )
+  ) {
+    URL.revokeObjectURL(player.src);
+    throw Error("工程参数无效。");
+  }
+  if (ticket !== loadId) {
+    URL.revokeObjectURL(player.src);
+    return;
+  }
+  disconnect();
+  setKind("replay");
+  video = player;
+  projectAudio = audio;
+
+  $("gain").value = gain.value;
+  setGain(road.sensitivity);
+  setSpeed(road.horizontalMetersPerSecond);
+  $("speed").value = String(speed);
+  restore(road.points);
+  $("pip").hidden = false;
+  $("pip").classList.add("audioOnly");
+  $("sound").disabled = false;
+  $("sound").textContent = "静音";
+  $("export").hidden = $("saveProject").hidden = false;
+  $("status").textContent = "工程预览";
+  $("reset").hidden = sample;
+  trackName = sample ? "GALACTIC WARZONE" : file.name.replace(/\.orbit$/i, "");
+  screen(true);
+  update(0);
+}
 $("full").onclick = () =>
   document.fullscreenElement
     ? document.exitFullscreen()
@@ -522,6 +599,35 @@ $("sound").onclick = () => {
 $("play").onclick = () => {
   const media = video;
   const request = ++playRequest;
+  const race = currentRace();
+  if (race) {
+    if (race.finished) return;
+    if (!race.paused) {
+      pauseDriver(true);
+      media?.pause();
+    } else {
+      pauseDriver(false);
+      if (media && !media.ended) {
+        try {
+          listen(media);
+        } catch (e) {
+          console.warn(e);
+        }
+        media.play().catch((e) => {
+          if (
+            request !== playRequest ||
+            currentRace() !== race ||
+            race.finished
+          )
+            return;
+          pauseDriver(true);
+          if (e.name !== "AbortError") message(e.message);
+        });
+      }
+    }
+    syncButton();
+    return;
+  }
   if (!media) {
     if (time >= total()) time = 0;
     silentPaused = !silentPaused;
@@ -551,32 +657,93 @@ const stamp = (t) =>
   [Math.floor(t / 60), Math.floor(t % 60)]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
+let beatTask, gemCache, accents = [];
+function trackBeats() {
+  if (!projectAudio && !recording) return Promise.resolve([]);
+  if (!beatTask) {
+    const file = recording, source = projectAudio;
+    const task = (async () => {
+      const audio = source || await extractAudio(file);
+      if (file && file === recording) projectAudio = audio;
+      return detect(audio);
+    })();
+    beatTask = task;
+    task.then((beats) => {
+      if (task === beatTask) {
+        accents = beats;
+        gemCache = null;
+      }
+    }, () => {}); // Keep evenly spaced gems if decoding fails.
+  }
+  return beatTask;
+}
+function previewGems(cursor, growing, race) {
+  const counter = $("replayGems");
+  const visible = !race && $("showGems").checked &&
+    !document.body.classList.contains("home");
+  counter.hidden = !visible || growing;
+  if (!visible) return null;
+  if (!beatTask && (projectAudio || recording)) trackBeats();
+  const duration = growing ? video?.duration : total();
+  if (!Number.isFinite(duration)) {
+    // The live stream has no known end. Only populate the forecast strip.
+    const period = Math.max(1 / 60, Math.min(0.12, 3.2 / speed));
+    const gems = [];
+    for (let i = Math.max(0, Math.floor((cursor - 0.35) / period) + 1);
+      0.35 + i * period <= cursor + 30 / speed; i++)
+      gems.push({ time: 0.35 + i * period });
+    return { auto: true, at: 0, gems };
+  }
+  if (!gemCache || gemCache.duration !== duration || gemCache.speed !== speed)
+    gemCache = { auto: true, duration, speed, gems: makeGems(duration, speed, accents) };
+  // Count from the playback cursor so seeking backwards restores future gems.
+  const gems = gemCache.gems;
+  let lo = 0, hi = gems.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (gems[mid].time <= cursor) lo = mid + 1;
+    else hi = mid;
+  }
+  gemCache.at = lo;
+  if (!growing) {
+    const label = "♦ " + lo + " / " + gems.length;
+    if (counter.textContent !== label) counter.textContent = label;
+  }
+  return gemCache;
+}
 function update(dt) {
-  if (!video && !silentPaused) {
-    time += Math.max(0, dt) * raceRate();
+  const race = raceFrame();
+  if (race) time = race.s / speed;
+  else if (!video && !silentPaused) {
+    time += Math.max(0, dt);
     if (time >= total()) {
-      if (kind === "demo" && !raceState()) time = 0;
+      if (kind === "demo") time = 0;
       else {
         time = total();
         silentPaused = true;
       }
     }
   }
-  if (video && kind !== "live") time = video.currentTime;
+  if (!race && video && kind !== "live") time = video.currentTime;
   const cursor = time;
   const paused = isPaused();
-  $("begin").hidden = kind !== "file" || !paused || cursor > 0;
+  if (kind === "file") {
+    const action = !paused ? "暂停铺路" : cursor > 0 ? "继续铺路" : "开始铺路";
+    if ($("begin").textContent !== action) $("begin").textContent = action;
+  }
   $("raceHere").hidden = $("challenge").hidden;
   $("begin").disabled = $("play").disabled;
   $("paving").hidden = !((kind === "file" && !paused) || kind === "live");
   sampleAudio(video && !video.muted, paused);
-  const race = raceFrame(cursor, paused);
+
+  const growing = kind === "file" || kind === "live";
   draw(
     cursor,
     race ? 0 : mode,
-    kind === "file" || kind === "live",
+    growing,
     !!race || document.body.classList.contains("home") || $("showShip").checked,
     race,
+    previewGems(cursor, growing, race),
   );
   const deg =
     path[Math.min(path.length - 1, Math.floor(cursor * 60))]?.angle || 0;
@@ -584,12 +751,17 @@ function update(dt) {
   $("radius").textContent =
     Math.abs(deg) < 0.01 ? "∞" : radius(deg).toFixed(1) + " m";
   $("length").textContent = ((cursor * speed) / 1000).toFixed(2) + " km";
-  $("elapsed").textContent = stamp(time);
+  $("elapsed").textContent = race ? clockText(race.elapsed) : stamp(time);
   let end =
     video && kind !== "live" && Number.isFinite(video.duration)
       ? video.duration
       : total();
-  $("duration").textContent = kind === "live" ? "LIVE" : stamp(end || 0);
+  if (race) end = total();
+  $("duration").textContent = race
+    ? Math.floor((100 * time) / (end || 1)) + "%"
+    : kind === "live"
+      ? "LIVE"
+      : stamp(end || 0);
   $("seek").max = end || 1;
   $("seek").value = time;
   $("seek").style.setProperty("--progress", (100 * time) / (end || 1) + "%");
@@ -616,22 +788,15 @@ window.render_game_to_text = () =>
 setupRace({
   home: goHome,
   media: () => video,
-  async audio() {
-    if (projectAudio || !recording) return projectAudio;
-    const file = recording;
-    const audio = await extractAudio(file);
-    if (file === recording) projectAudio = audio;
-    return audio;
-  },
+  beats: trackBeats,
   pause() {
+    pauseDriver(true);
     playRequest++;
     if (video) video.pause();
     else silentPaused = true;
   },
   reset() {
-    time = 0;
-    if (video) video.currentTime = 0;
-    else silentPaused = true;
+    resetPlayback();
     $("play").disabled = false;
     view(0);
   },
@@ -664,7 +829,14 @@ addEventListener("keydown", (e) => {
       !e.repeat
     )
       $("challenge").click();
-  } else if (e.key === "Escape") $("home").click();
+  } else if (e.code === "Space" && (kind === "replay" || kind === "demo")) {
+    e.preventDefault();
+    if (!e.repeat && !e.isComposing) $("play").click();
+  } else if (e.key === "Escape") {
+    if (document.body.classList.contains("cleanView"))
+      document.body.classList.remove("cleanView");
+    else $("home").click();
+  }
 });
 window.advanceTime = (ms) => update(ms / 1000);
 demo();

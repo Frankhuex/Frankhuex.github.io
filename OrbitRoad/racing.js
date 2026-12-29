@@ -1,3 +1,5 @@
+import { MAX_ROTATION, curvature } from "./steering.js";
+
 // Analyse overlapping Hann windows at 12 kHz. Positive changes in the
 // spectrum locate attacks; low frequencies have extra weight.
 export function accents(samples) {
@@ -79,48 +81,99 @@ export function makeGems(duration, speed, beats) {
   return gems;
 }
 const clamp = (x, m) => Math.min(m, Math.max(-m, x));
-export function newRun(path, speed, beats) {
-  let peak = 0;
-  for (let i = 1; i < path.length; i++)
-    peak = Math.max(peak, Math.abs(path[i].a - path[i - 1].a));
+// Road coordinates: s is horizontal centreline distance, x is positive right.
+// Heading stays in world coordinates between steering inputs.
+export const LIMIT = 4 + 2.25; // Road half-width plus half the wingspan.
+const WHEELBASE = 2.6;
+export function newRun(path, speed, beats, rate = 1) {
+  const top = speed * rate;
   return {
     gems: makeGems((path.length - 1) / 60, speed, beats),
     at: 0,
     score: 0,
-    x: 0,
-    yaw: 0,
-    frame: 0,
-    steer: 0,
     lastHit: -1,
-    turn: Math.max(peak * 1.32, speed / 60 / 55),
+    s: 0,
+    x: 0,
+    heading: path[0].a,
+    yaw: 0,
+    steer: 0,
+    wheel: 0,
+    curvature: 0,
+    elapsed: 0,
+    carry: 0,
+    driveSpeed: top,
+    velocity: top,
+    top,
+    wall: 0,
+    finished: false,
   };
 }
-// Step every crossed sample to avoid skipping pickups on slower displays.
-export function drive(run, path, speed, time, tilt, sensitivity) {
-  const goal = Math.min(path.length - 1, Math.floor(time * 60));
-  const input = clamp(
-    (Math.sign(tilt) * Math.max(0, Math.abs(tilt) - 3) * sensitivity) / 47,
-    1,
-  );
-  while (run.frame < goal) {
-    const i = ++run.frame;
-    run.steer += (input - run.steer) * 0.24;
-    const bend = path[i].a - path[i - 1].a;
-    run.yaw = clamp(
-      (run.yaw + run.steer * run.turn - bend) * Math.exp(-speed / 600),
-      0.43,
+function angle(path, index) {
+  const n = Math.min(index, path.length - 1),
+    i = Math.floor(n);
+  return path[i].a + (path[Math.ceil(n)].a - path[i].a) * (n - i);
+}
+// Kinematic bicycle, expressed in the moving road frame. The (1-k*x)
+// factor accounts for shorter inside arcs and longer outside arcs.
+export function drive(
+  r,
+  path,
+  speed,
+  dt,
+  tilt,
+  sensitivity,
+  brake = false,
+) {
+  const spacing = speed / 60,
+    length = (path.length - 1) * spacing;
+  const target = clamp(tilt / MAX_ROTATION, 1);
+  const step = Math.min(1 / 180, 0.32 / r.top);
+  r.carry += dt;
+  while (r.carry >= step && !r.finished) {
+    r.carry -= step;
+    const index = r.s / spacing,
+      i = Math.min(path.length - 2, Math.floor(index));
+    const k = (path[i + 1].a - path[i].a) / spacing;
+    const tangent = angle(path, index);
+    r.steer = target;
+    const turn = curvature(r.steer * MAX_ROTATION, sensitivity);
+    r.curvature = turn;
+    r.wheel = Math.atan(WHEELBASE * turn);
+    const acceleration = brake ? -1.25 : 0.52;
+    r.driveSpeed = Math.max(
+      0,
+      Math.min(r.top, r.driveSpeed + r.top * acceleration * step),
     );
-    run.x += (Math.sin(run.yaw) * speed) / 60;
-    if (Math.abs(run.x) >= 2.15) {
-      run.x = clamp(run.x, 2.15);
-      run.yaw = 0;
-    }
-    while (run.at < run.gems.length && run.gems[run.at].time <= i / 60) {
-      if (Math.abs(run.x) <= 1.05) {
-        run.score++;
-        run.lastHit = i / 60;
+    const distance = r.driveSpeed * step;
+    const midYaw =
+      r.heading - tangent + 0.5 * distance * (turn - k / (1 - k * r.x));
+    const dx = distance * Math.sin(midYaw);
+    const ds =
+      (distance * Math.max(0, Math.cos(midYaw))) / (1 - k * clamp(r.x + dx * 0.5, LIMIT));
+    const fraction = ds > 0 ? Math.min(1, (length - r.s) / ds) : 1;
+    const next = r.x + fraction * dx;
+    r.s = Math.min(length, r.s + ds * fraction);
+    r.elapsed += step * fraction;
+    r.heading += distance * turn * fraction;
+    const road = angle(path, r.s / spacing);
+    r.yaw = r.heading - road;
+    const side = Math.abs(next) >= LIMIT - 1e-8 ? Math.sign(next) : 0;
+    r.x = clamp(next, LIMIT);
+    // Clamping x blocks only inward motion. ds already includes the
+    // tangential projection, so never feed it back into drive speed.
+    r.velocity = side * Math.sin(r.yaw) > 0
+      ? r.driveSpeed * Math.max(0, Math.cos(r.yaw))
+      : r.driveSpeed;
+    r.wall = side;
+    while (r.at < r.gems.length && r.gems[r.at].time * speed <= r.s) {
+      if (Math.abs(r.x) <= 1.05) {
+        r.gems[r.at].collected = true;
+        r.score++;
+        r.lastHit = r.elapsed;
       }
-      run.at++;
+      r.at++;
     }
+    r.finished = r.s >= length - 1e-8;
+    if (r.finished) r.s = length;
   }
 }

@@ -1,3 +1,5 @@
+import { LIMIT } from "./racing.js";
+import { DEFAULT_SPEED, DEFAULT_GAIN, curvature } from "./steering.js";
 import { pickups } from "./pickups.js";
 import { cosmos } from "./cosmos.js";
 import { levels } from "./spectrum.js";
@@ -206,7 +208,7 @@ vec3 rail=.55+.45*cos(6.2831853*(hue+vec3(0.,.667,.333)));
 col+=rail*.32*exp(-abs(x-.94)*45.);
 col=mix(col,rail*1.28,line);
 if(x>.984)col=rail;
-if(v.x*wall>0.)col=mix(col,vec3(1.,.13,.04),smoothstep(.71,.97,x)*smoothstep(1.6,2.14,abs(wall)));
+if(v.x*wall>0.)col=mix(col,vec3(1.,.13,.04),smoothstep(.71,.97,x)*smoothstep(.75,1.,abs(wall)));
 gl_FragColor=vec4(col,min(1.,a+line+dash+mark+step(.984,x)));
 }`,
 });
@@ -264,12 +266,12 @@ function addVertex(p, i) {
   if (!k && i) write(blocks.at(-2), N);
   write(block, k);
 }
-export let speed = 30;
+export let speed = DEFAULT_SPEED;
 export function setSpeed(value) {
   speed = value;
   if (path.length) rebuild();
 }
-let gain = 1;
+export let gain = DEFAULT_GAIN;
 export function setGain(value) {
   gain = value;
   rebuild();
@@ -279,17 +281,14 @@ function rebuild() {
   resetPath();
   angles.forEach(append);
 }
-function curvature(angle) {
-  return (T.MathUtils.clamp(angle, -180, 180) * gain) / 3600;
-}
 export function radius(angle) {
-  return 1 / Math.abs(curvature(angle));
+  return 1 / Math.abs(curvature(angle, gain));
 }
 export function append(angle) {
   let i = path.length,
     last = path.at(-1),
     distance = speed / 60,
-    da = curvature(angle) * distance;
+    da = curvature(angle, gain) * distance;
   const p = new T.Vector3();
   p.a = 0;
   p.angle = angle;
@@ -324,12 +323,15 @@ const lead = new T.PlaneGeometry(8, 30, 1, 60);
 const guide = new T.Mesh(lead, material);
 guide.frustumCulled = false;
 scene.add(guide);
+const ahead = Array.from({ length: 61 }, () => new T.Vector3());
 function predict() {
   const end = path.at(-1),
     { position, uv } = lead.attributes;
   let { x, y, z, a } = end;
-  const step = curvature(end.angle) / 2;
+  const step = curvature(end.angle, gain) / 2;
   for (let i = 0; i <= 60; i++) {
+    ahead[i].set(x, y, z);
+    ahead[i].a = a;
     for (let s of [-1, 1]) {
       let j = i * 2 + (s + 1) / 2;
       position.setXYZ(j, x + s * 4 * Math.cos(a), y, z + s * 4 * Math.sin(a));
@@ -342,10 +344,47 @@ function predict() {
   }
   position.needsUpdate = uv.needsUpdate = true;
 }
+// Local -Z points along the nose. Integrate a constant turn from the ship
+// center, leaving the first few meters clear of the hull.
+const arcSteps = 64;
+const arcGeometry = new T.PlaneGeometry(1, 1, 1, arcSteps);
+const arcPositions = arcGeometry.attributes.position;
+arcPositions.setUsage(T.DynamicDrawUsage);
+const arcColors = [];
+for (let i = 0; i <= arcSteps; i++) {
+  const alpha = 1 - Math.pow(i / arcSteps, 4);
+  for (let j = 0; j < 2; j++) arcColors.push(1, 1, 1, alpha);
+}
+arcGeometry.setAttribute("color", new T.Float32BufferAttribute(arcColors, 4));
+const turnArc = new T.Mesh(arcGeometry, new T.MeshBasicMaterial({
+  vertexColors: true, transparent: true, depthWrite: false,
+  side: T.DoubleSide, fog: false,
+}));
+turnArc.frustumCulled = false;
+turnArc.renderOrder = 2;
+scene.add(turnArc);
+function traceTurn(heading, k) {
+  turnArc.position.copy(ship.position);
+  turnArc.rotation.y = -heading;
+  const length = Math.min(32, 1.95 / Math.abs(k));
+  for (let i = 0; i <= arcSteps; i++) {
+    const t = i / arcSteps;
+    const d = 2.25 + (length - 2.25) * t;
+    const angle = d * k;
+    const half = angle / 2;
+    const chord = half === 0 ? d : d * Math.sin(half) / half;
+    const x = chord * Math.sin(half), z = -chord * Math.cos(half);
+    const width = 0.09 + 0.045 * t;
+    const dx = width * Math.cos(angle), dz = width * Math.sin(angle);
+    arcPositions.setXYZ(2 * i, x - dx, d * 0.06, z - dz);
+    arcPositions.setXYZ(2 * i + 1, x + dx, d * 0.06, z + dz);
+  }
+  arcPositions.needsUpdate = true;
+}
 let prev = -1;
-export function draw(time, mode, growing, showShip, race) {
-  pickups(scene, race, path, time);
-  material.uniforms.wall.value = race?.x || 0;
+let followedRun = null, cameraHeading = 0, cameraTime = 0;
+export function draw(time, mode, growing, showShip, race, preview) {
+  material.uniforms.wall.value = (race?.x || 0) / LIMIT;
   const lobby = document.body.classList.contains("home");
   if (lobby) {
     const wide = innerWidth > 680 || innerWidth > innerHeight;
@@ -360,6 +399,7 @@ export function draw(time, mode, growing, showShip, race) {
   } else if (camera.view?.enabled) camera.clearViewOffset();
   guide.visible = !!(growing && path.length && mode === 0);
   if (guide.visible) predict();
+  pickups(scene, race || preview, path, time, guide.visible ? ahead : null, speed);
   material.uniforms.waveStrength.value = levels.wave;
   for (const { jet, sprite } of engines) {
     const power = levels.bass;
@@ -372,6 +412,7 @@ export function draw(time, mode, growing, showShip, race) {
   }
   renderer.getDrawingBufferSize(material.uniforms.resolution.value);
   ship.visible = showShip && !!path.length;
+  turnArc.visible = ship.visible && !lobby && mode === 0;
   if (!path.length) {
     renderSpace(scene, camera, time);
     return;
@@ -383,12 +424,25 @@ export function draw(time, mode, growing, showShip, race) {
   ship.position.lerpVectors(p, q, u);
   ship.position.y += 0.66;
   let a = p.a + (q.a - p.a) * u;
-  const focus = ship.position.clone();
+  const focus = ship.position;
   if (race) {
     ship.position.x += race.x * Math.cos(a);
     ship.position.z += race.x * Math.sin(a);
-    ship.rotation.set(0, -a - race.yaw, -race.steer * 0.32, "YXZ");
+    ship.rotation.set(0, -race.heading, -race.steer * 0.32, "YXZ");
+    // Use race time so the view freezes on pause and resets on restart.
+    if (followedRun !== race) cameraHeading = race.heading;
+    else {
+      const dt = Math.max(0, race.elapsed - cameraTime);
+      const lag = (cameraHeading - race.heading) * Math.exp(-dt / 0.08);
+      const limit = Math.PI / 15;
+      cameraHeading = race.heading + T.MathUtils.clamp(lag, -limit, limit);
+    }
+    cameraTime = race.elapsed;
+    a = cameraHeading;
   } else ship.rotation.set(0, -a, -p.angle * 0.002, "YXZ");
+  if (turnArc.visible)
+    traceTurn(race?.heading ?? a, race?.curvature ?? curvature(p.angle, gain));
+  followedRun = race;
   if (mode === 0 || prev < 0) {
     const back = new T.Vector3(-Math.sin(a), 0, Math.cos(a));
     camera.position

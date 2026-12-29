@@ -36,7 +36,7 @@
             />
             <circle cx="38" cy="8" r="3" fill="white" />
           </svg>
-          ROTAENO <i>/</i> 轨迹飞行
+          ROTAENO 轨迹飞行
         </div>
         <nav>
           <button id="guide">操作指南</button
@@ -46,69 +46,67 @@
       <div id="lobby">
         <h1>ORBIT<br /><b>ROAD</b></h1>
         <div class="actions">
-          <button id="challenge" class="choice start">
-            <em>01</em><strong>开始挑战</strong
-            ><small id="device">体感驾驶</small>
+          <button id="challenge" class="choice">
+            <em>01</em><strong>开始挑战</strong>
           </button>
           <button id="watch" class="choice">
-            <em>02</em><strong>轨道回放</strong><small>跟随 / 全景</small>
+            <em>02</em><strong>轨道预览与编辑</strong>
           </button>
           <button id="build" class="choice">
-            <em>03</em><strong>铺设轨道</strong><small>录像 / 实时</small>
+            <em>03</em><strong>铺设轨道</strong>
           </button>
         </div>
-        <p id="tip">沿中心线收集红宝石，碰到护栏时反向修正。</p>
       </div>
       <div id="track">
-        <small>当前赛道</small><strong id="trackName">星环练习航线</strong>
+        <small>当前赛道</small><strong id="trackName">GALACTIC WARZONE</strong>
         <div id="trackStats"></div>
         <nav>
           <button id="openProject">导入工程</button
-          ><button id="reset">练习航线</button>
+          ><button id="reset">示例赛道</button>
         </nav>
       </div>
     </main>
     <dialog id="builder">
-      <small>03 &nbsp; / &nbsp; CREATE</small>
-      <h2>铺设轨道</h2>
+      <h2 tabindex="-1" autofocus>铺设轨道</h2>
       <p>
         在 Rotaeno 中开启直播模式和 Stream Encoding
         V2，保留画面四角的色块。航线会跟着你的旋转逐渐成形。
       </p>
-      <button id="file" class="choice start">
-        <em>01</em><strong>导入录像</strong><small>先调参数再播放</small>
+      <button id="file" class="choice">
+        <em>01</em><strong>导入录像</strong>
       </button>
       <button id="capture" class="choice">
-        <em>02</em><strong>实时捕获</strong><small>共享投屏窗口</small>
+        <em>02</em><strong>实时捕获</strong>
       </button>
-      <p>新轨道会替换当前航线。要保留自制轨道，请先在回放中导出。</p>
+      <p>新轨道会替换当前航线。要保留自制轨道，请先在轨道编辑页导出。</p>
       <button onclick="this.closest('dialog').close()">返回</button>
     </dialog>
     <dialog id="leave">
-      <h2>停止铺路？</h2>
+      <h2 tabindex="-1" autofocus>停止铺路？</h2>
       <p>当前未完成的轨道将被丢弃。</p>
       <button id="stay">继续铺路</button>
       <button id="discard">放弃并返回</button>
     </dialog>
     <header>
-      <button id="home">‹　主菜单</button><b id="pageName">轨道回放</b>
+      <button id="home">‹　主菜单</button><b id="pageName">轨道预览与编辑</b>
       <nav>
         <button id="live" class="primary" hidden>结束捕获</button
-        ><button id="adjust">飞行设置</button><button id="help">?</button>
+        ><button id="hideUI" hidden title="点击画面任意位置恢复界面">隐藏界面</button>
+        <button id="help" aria-label="操作指南">?</button>
       </nav>
     </header>
     <h2 id="paving" hidden>正在铺路中，请稍候……</h2>
     <input type="file" hidden accept="video/*" id="upload" />
     <input type="file" id="projectFile" hidden accept=".orbit" />
-    <aside>
+    <aside aria-label="飞行设置">
       <span id="status">模拟飞行</span>
-      <div id="angle"></div>
-      旋转角度
-      <div id="radius"></div>
-      转弯半径
-      <div id="length"></div>
-      水平里程
-      <label
+      <label class="trackSlider" hidden>曲率<output id="gainReadout" for="gainRange"></output>
+        <input id="gainRange" type="range" min="0" step="1" aria-label="曲率" />
+      </label>
+      <label class="trackSlider" hidden>速度<output id="speedReadout" for="speedRange"></output>
+        <input id="speedRange" type="range" min="0" step="1" aria-label="速度" />
+      </label>
+      <label id="gainControl"
         >灵敏度
         <select id="gain" aria-label="转弯灵敏度">
           <option>0.5×</option>
@@ -127,14 +125,21 @@
           <option value="15">15 m/s</option>
           <option value="30">30 m/s</option>
           <option value="45">45 m/s</option>
-          <option value="60">60 m/s</option>
+          <option value="60" selected>60 m/s</option>
           <option value="90">90 m/s</option>
           <option value="120">120 m/s</option>
           <option value="180">180 m/s</option>
           <option value="240">240 m/s</option>
         </select>
       </label>
-      <label><input id="showShip" type="checkbox" checked /> 显示飞船</label>
+      <label class="toggle">显示飞船<input id="showShip" type="checkbox" checked /></label>
+      <label class="toggle">显示宝石<input id="showGems" type="checkbox" /></label>
+      <dl class="telemetry">
+        <dt>旋转角度</dt><dd id="angle"></dd>
+        <dt>转弯半径</dt><dd id="radius"></dd>
+        <dt>水平里程</dt><dd id="length"></dd>
+      </dl>
+      <output id="replayGems" hidden></output>
     </aside>
     <div id="pip" hidden><button id="sound">静音</button></div>
     <footer>
@@ -166,6 +171,7 @@
     </footer>
     <div id="pilot">
       <div id="gems"></div>
+      <output id="velocity"></output><button id="brake">刹车</button>
       <div id="steerMeter" aria-label="转向"><i></i></div>
       <div id="pilotHint"></div>
       <nav>
@@ -175,9 +181,9 @@
     </div>
     <div id="racePanel" hidden role="region" aria-label="挑战菜单">
       <div class="card">
-        <small id="phase">PAUSED</small>
         <h2 id="raceTitle">飞行暂停</h2>
         <strong id="result"></strong>
+        <div id="times" hidden></div>
         <p id="raceSummary"></p>
         <button id="resume" class="primary">继续飞行</button>
         <button id="retry">重新挑战</button>
@@ -186,9 +192,9 @@
     </div>
     <dialog id="raceSetup">
       <small id="routeLabel"></small>
-      <h2>体感挑战</h2>
+      <h2 tabindex="-1" autofocus>体感挑战</h2>
       <p>
-        像握方向盘一样斜握手机，左右旋转控制飞船。沿中心线收集红宝石，贴边会错过宝石。
+        斜握手机，旋转幅度越大，转弯半径越小。回正后沿车头方向飞行，按住刹车减速。
       </p>
       <div class="settings">
         <label
@@ -202,13 +208,7 @@
           </select></label
         >
         <label
-          >转向灵敏度<select id="steering">
-            <option value=".5">0.5×</option>
-            <option value=".75">0.75×</option>
-            <option value="1" selected>1×</option>
-            <option value="1.5">1.5×</option>
-            <option value="2">2×</option>
-          </select></label
+          >转向灵敏度<select id="steering"></select></label
         >
       </div>
       <p id="raceHint"></p>
@@ -216,15 +216,13 @@
       <button id="launch" class="primary">校准并起飞</button>
     </dialog>
     <dialog id="box">
-      <small>ORBIT ROAD　/　GUIDE</small>
-      <h2>飞行指南</h2>
+      <h2 tabindex="-1" autofocus>飞行指南</h2>
       <p>
-        首次游玩可以直接挑战练习航线。电脑用 A / D
-        或方向键转向，手机保持斜握，校准后左右转动。收集中央红宝石，贴边时向反方向修正。
+        首次游玩可以直接挑战示例赛道。电脑左右移动鼠标转向，窗口中线为直行。手机保持斜握，校准后左右转动。收集中央红宝石，贴边时向反方向修正。
       </p>
       <p>
         「导入工程」载入带声音的 .orbit
-        文件。「轨道回放」可以切换相机、挑战和导出。「铺设轨道」可将 Rotaeno
+        文件。「轨道预览与编辑」打开后保持暂停，点击播放或按空格键可播放和暂停。「铺设轨道」可将 Rotaeno
         游玩录像转成自己的赛道。
       </p>
       <details>
@@ -243,7 +241,7 @@
           时半径减半，速度保持不变。实时声音需要在共享时勾选音频。全景显示整条已生成轨迹，自由视角支持拖动和缩放。
         </p>
         <p>
-          飞船航速决定每秒铺设的水平距离。调整时整条轨道按新航速重新生成，视频和音乐始终原速播放。回放时航速锁定，可导出当前灵敏度下的轨道
+          飞船航速决定每秒铺设的水平距离。调整时整条轨道按新航速重新生成，视频和音乐始终原速播放。在「轨道预览与编辑」中拖动曲率和速度滑块可重新生成赛道。可导出调整后的轨道
           JSON 文件，不含音视频。
         </p>
         <p>
@@ -255,7 +253,7 @@
       <button onclick="box.close()">关闭</button>
     </dialog>
     <dialog id="crop">
-      <h2>框选包含四角色块的游戏画面</h2>
+      <h2 tabindex="-1" autofocus>框选包含四角色块的游戏画面</h2>
       <canvas id="preview"></canvas>
       <p>确认后会从当前帧重新铺路。</p>
       <button id="clear">使用全画面</button
