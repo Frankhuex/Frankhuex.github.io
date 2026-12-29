@@ -1075,3 +1075,24 @@ button:disabled {
     line-height: 1.4;
   }
 }
+
+label.skinChoice, aside label.skinChoice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #c2dbf2;
+  font-size: 13px;
+}
+.skinChoice select {
+  width: auto;
+  margin: 0;
+  padding: 6px 9px;
+  font: 600 14px system-ui;
+  cursor: pointer;
+}
+@media (max-width: 680px), (max-height: 560px) {
+  .skinChoice select { padding: 4px; font-size: 12px; }
+  #mast .skinChoice { font-size: 0; gap: 0; }
+  #mast .sigil { font-size: 0; gap: 0; }
+}

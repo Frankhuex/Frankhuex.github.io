@@ -1,3 +1,4 @@
+import { createYiluo } from "./yiluo.js";
 import { LIMIT } from "./racing.js";
 import { DEFAULT_SPEED, DEFAULT_GAIN, curvature } from "./steering.js";
 import { pickups } from "./pickups.js";
@@ -64,6 +65,17 @@ function hull(x, y, z, w, h, l, color) {
 hull(0, 0, 0, 0.74, 0.45, 2.15, white);
 hull(0, 0.31, -0.18, 0.41, 0.35, 1.14, navy);
 hull(0, 0.41, -0.23, 0.33, 0.27, 0.92, 0x189fb9);
+const canopy = ship.children.slice(1);
+let pilot;
+export function setSkin(name) {
+  const active = name === "yiluo";
+  if (active && !pilot) {
+    pilot = createYiluo();
+    ship.add(pilot.pod);
+  }
+  if (pilot) pilot.pod.visible = active;
+  for (const part of canopy) part.visible = !active;
+}
 const engines = [];
 for (let s of [-1, 1]) {
   function fin(points, color) {
@@ -424,6 +436,8 @@ export function draw(time, mode, growing, showShip, race, preview) {
   ship.position.lerpVectors(p, q, u);
   ship.position.y += 0.66;
   let a = p.a + (q.a - p.a) * u;
+  if (pilot?.pod.visible && ship.visible)
+    pilot.animate(performance.now() / 1000, race?.steer ?? p.angle / 180);
   const focus = ship.position;
   if (race) {
     ship.position.x += race.x * Math.cos(a);
@@ -453,7 +467,7 @@ export function draw(time, mode, growing, showShip, race, preview) {
           ? Math.max(8.4, 5.1 / camera.aspect)
           : Math.max(12, 8 / camera.aspect),
       );
-    camera.position.y += 4.8;
+    camera.position.y += !lobby && pilot?.pod.visible && ship.visible ? 7.2 : 4.8;
     controls.target.copy(focus).addScaledVector(back, -8);
     controls.target.y -= 1.65;
   } else if (mode === 1) {

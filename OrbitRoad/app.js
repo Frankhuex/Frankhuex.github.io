@@ -18,12 +18,30 @@ import {
   resetPath,
   path,
   draw,
+  setSkin,
   setGain,
   radius,
   speed,
   setSpeed,
 } from "./scene.js";
 const $ = (id) => document.getElementById(id);
+const skinChoices = document.querySelectorAll("[data-skin]");
+function chooseSkin(name) {
+  const skin = name === "yiluo" ? name : "original";
+  setSkin(skin);
+  for (const select of skinChoices) select.value = skin;
+}
+for (const select of skinChoices) {
+  select.add(new Option("原版", "original"));
+  select.add(new Option("伊洛", "yiluo"));
+  select.onchange = () => {
+    chooseSkin(select.value);
+    try { localStorage.setItem("orbitRoad.skin", select.value); } catch {}
+  };
+}
+let savedSkin;
+try { savedSkin = localStorage.getItem("orbitRoad.skin"); } catch {}
+chooseSkin(savedSkin);
 let kind,
   video,
   mode = 0,
