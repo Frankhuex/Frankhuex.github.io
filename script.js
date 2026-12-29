@@ -123,6 +123,13 @@ const musicItems = [
 
 const onlineProjects = [
     {
+        title: "Orbit Road",
+        description: "把 Rotaeno 游玩轨迹转化为三维星际赛道",
+        href: "./OrbitRoad/",
+        tag: "可视化",
+        action: "进入",
+    },
+    {
         title: "雀理 RiichiTrainer",
         description: "日麻向听与牌效练习",
         href: "./RiichiTrainer/index.html",
@@ -544,8 +551,8 @@ const archiveItems = [
 ];
 
 const featuredProjects = [
-    { ...onlineProjects[0], image: "./Images/riichi-trainer-preview.svg", imageAlt: "雀理麻将牌效练习", tag: "麻将练习" },
-    { ...onlineProjects[1], image: "./Images/deeplearning-preview.svg", imageAlt: "DeepLearningTheDeepLearning 神经网络可视化界面", tag: "" },
+    { ...onlineProjects[0], image: "./OrbitRoad/cover.jpg", imageAlt: "飞船沿星环下的玻璃轨道航行" },
+    { ...onlineProjects[1], image: "./Images/riichi-trainer-preview.svg", imageAlt: "雀理麻将牌效练习", tag: "麻将练习" },
 ];
 
 const targetMap = {
