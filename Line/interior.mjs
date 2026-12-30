@@ -5,73 +5,254 @@ const wood = 0x794532,
   pearl = 0xfff0cf,
   velvet = 0x9d3042,
   spruce = 0x21615b,
-  iron = 0x23354c
-// Cutaway dining room. X/Z axes align with the actual right-angle turns.
+  iron = 0x23354c,
+  marble = 0xf2e8d8,
+  terracotta = 0xc47b54,
+  cyanGlow = 0x6ef0e3,
+  warmBulb = 0xffe49b
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v)
+const easeOutQuart = (u) => 1 - (1 - u) ** 4
+const easeOutBack = (u) => {
+  const c1 = 2.1,
+    c3 = c1 + 1
+  return 1 + c3 * (u - 1) ** 3 + c1 * (u - 1) ** 2
+}
+// Impact slam curve: fast gravity drop + crisp landing squash-bounce!
+const easeSlam = (u) => {
+  if (u < 0.72) return (u / 0.72) ** 2
+  const b = (u - 0.72) / 0.28
+  return 1 - Math.sin(b * Math.PI) * 0.14
+}
+
+// Binary-search nearest actual musical note timestamp in map.times!
+function snapBeat(times, target) {
+  let lo = 0,
+    hi = times.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (times[mid] < target) lo = mid + 1
+    else hi = mid
+  }
+  if (lo > 0 && Math.abs(times[lo - 1] - target) < Math.abs(times[lo] - target))
+    return times[lo - 1]
+  return times[lo]
+}
+
+// Cutaway Western restaurant (Ch 1): glazed arches, open chef's kitchen,
+// back-lit wine bar with colored bottles, and the upright piano!
 export function diningRoom(box, t) {
-  const b = (x, z, y, w, d, h, c, k = 0) => box(x, y, -z, w, h, d, c, k)
+  const b = (x, z, y, w, d, h, c, k = 0, roll = 0, yaw = 0) =>
+    box(x, y, -z, w, h, d, c, k, roll, yaw)
   const wall = (x, z, w, d, h) => {
     b(x, z, h / 2, w, d, h, spruce)
-    b(x, z, h, w + 0.13, d + 0.13, 0.16, brass)
+    b(x, z, h, w + 0.14, d + 0.14, 0.16, brass)
+    b(x, z, 0.12, w + 0.12, d + 0.12, 0.24, walnut)
   }
-  // Street entrance, service exit, glazed north wall and kitchen.
-  wall(117.4, 41, 10.8, 0.6, 1.25)
-  wall(149.7, 41, 44.6, 0.6, 1.25)
-  wall(112, 67, 0.6, 52, 1.26)
-  wall(172, 64.75, 0.6, 47.5, 1.25)
-  wall(142, 94, 60, 0.6, 5.4)
+  wall(117.4, 41, 10.8, 0.6, 1.32)
+  wall(149.7, 41, 44.6, 0.6, 1.32)
+  wall(112, 67, 0.6, 52, 1.32)
+  wall(172, 64.75, 0.6, 47.5, 1.32)
+  wall(142, 94, 60, 0.6, 5.8)
   for (const x of [122.7, 127.3]) {
-    wall(x, 41, 0.7, 0.85, 1.48)
-    b(x, 41, 1.98, 1, 1, 0.95, pearl, 1)
+    wall(x, 41, 0.78, 0.9, 1.65)
+    b(x, 41, 2.15, 0.95, 0.95, 0.95, warmBulb, 1)
   }
   for (let x = 118; x < 170; x += 9) {
-    b(x, 93.62, 3.35, 7.3, 0.18, 3.32, pearl)
-    b(x, 93.5, 3.35, 6.92, 0.15, 3.02, 0x99c1c9)
-    b(x, 93.34, 3.35, 0.13, 0.16, 3.17, spruce)
-    b(x, 93.25, 1.61, 7.9, 0.72, 0.23, wood)
+    b(x, 93.62, 3.4, 7.2, 0.18, 3.4, pearl)
+    b(x, 93.5, 3.4, 6.8, 0.15, 3.1, 0x93bfca)
+    for (const mx of [-1.7, 0, 1.7])
+      b(x + mx, 93.36, 3.4, 0.11, 0.16, 3.15, spruce)
+    b(x, 93.36, 3.9, 6.85, 0.16, 0.11, spruce)
+    b(x, 93.22, 1.6, 7.8, 0.74, 0.22, wood)
+    for (const side of [-3.2, 3.2])
+      b(x + side, 93.28, 3.45, 0.72, 0.28, 3.5, velvet)
   }
-  // Open galley: tiled work surface, burners, range hood and plate pass.
   b(114.2, 62, 1.04, 3, 34, 2.08, iron)
-  b(114.2, 62, 2.12, 3.25, 34, 0.17, pearl)
-  for (let z of [51, 53, 56, 58]) {
-    b(114.2, z, 2.23, 2.16, 1.63, 0.1, iron)
-    b(114.2, z, 2.47, 1.58, 1.4, 0.76, 0x728692, 1)
-    b(114.2, z, 2.83, 1.55, 1.36, 0.2, iron, 1)
+  b(114.2, 62, 2.12, 3.28, 34, 0.18, marble)
+  for (let z of [50, 53, 56, 59]) {
+    b(114.2, z, 2.24, 2.16, 1.63, 0.1, iron)
+    b(114.2, z, 2.52, 1.5, 1.35, 0.78, z === 53 ? terracotta : 0x728692, 1)
+    b(114.2, z, 2.9, 1.55, 1.36, 0.18, iron, 1)
   }
-  b(114.2, 54, 5, 3.9, 10, 0.55, 0x516774)
-  b(114.2, 54, 6, 2, 6, 1.65, iron)
+  b(114.2, 54.5, 5.0, 3.9, 11, 0.55, 0x516774)
+  b(114.2, 54.5, 6.0, 2.0, 6.2, 1.65, iron)
+  b(115, 86, 2.4, 1.2, 10, 4.6, walnut)
+  for (let row = 1.2; row <= 4.1; row += 0.95) {
+    b(115.5, 86, row, 0.4, 9.2, 0.12, brass)
+    for (let bz = 82; bz <= 90; bz += 1.1)
+      b(115.5, bz, row + 0.34, 0.26, 0.26, 0.56, (bz * 7 + row * 3) % 2 ? 0x4b8a5f : velvet)
+  }
   b(118.7, 68, 1, 1.62, 23, 2, wood)
-  b(118.7, 68, 2.04, 2, 23, 0.23, pearl)
-  for (let j = 0; j < 4; j++)
-    b(118.7, 61 + j * 3.7, 2.48, 1.4, 1.4, 0.7, j === 1 ? brass : 0xb4cccf, 1)
-  // Cash desk and bakery display by the exit
-  b(161, 90, 1, 8.3, 2, 2, wood)
-  b(161, 90, 2.07, 8.6, 2.2, 0.23, pearl)
-  b(162, 90, 2.55, 1.8, 1.35, 0.81, iron)
-  b(159, 90, 2.4, 0.9, 0.9, 0.55, brass, 1)
+  b(118.7, 68, 2.04, 2.05, 23, 0.22, marble)
+  for (let j = 0; j < 5; j++) {
+    b(118.7, 59.5 + j * 4.1, 2.46, 1.32, 1.32, 0.65, j % 2 ? brass : 0xb4cccf, 1)
+    b(118.7, 59.5 + j * 4.1, 3.8, 0.62, 0.62, 0.36, brass, 2)
+  }
+  b(151, 91.8, 1.35, 3.8, 1.4, 2.7, walnut)
+  b(151, 91.0, 1.18, 3.5, 0.65, 0.22, pearl)
+  b(151, 89.9, 0.48, 1.8, 0.75, 0.96, velvet)
+  b(162, 90.5, 1, 8.6, 2.1, 2, wood)
+  b(162, 90.5, 2.08, 8.9, 2.3, 0.22, marble)
+  b(163.5, 90.5, 2.58, 1.9, 1.35, 0.86, iron)
+  b(159.5, 90.5, 2.52, 2.4, 1.3, 0.78, 0xa8d5de)
+  for (let k = -1; k <= 1; k++)
+    b(159.5 + k * 0.65, 90.5, 2.4, 0.45, 0.45, 0.32, 0xe59b4c, 1)
 }
+
 export function furnish(map, t, box) {
   for (const o of map.furniture) {
-    if (o.t < t - 4.8 || o.t > t + 6.5) continue
+    if (o.t < t - 11 || o.t > t + 13) continue
     const { x, z, y, w, d, id, type } = o
-    const scale = type === 'lab' || type === 'final' ? 0.48 : 1
-    const p = (u, v, h, a, b, c, color, k = 0, angle = 0) =>
-      box(x + u, y + h * scale, -z + v, a, c * scale, b, color, k, 0, angle)
-    const chair = (u, v, a, b, sign, color) => {
-      p(u, v, 0.33, a * 0.86, b * 0.83, 0.65, walnut)
-      p(u, v, 0.69, a, b, 0.21, color)
-      p(u, v + sign * b * 0.434, 1.01, a, b * 0.13, 0.66, color)
-      p(u, v + sign * b * 0.434, 1.36, a, b * 0.15, 0.07, brass)
+
+    // Precompute beat-snapped trigger timestamp & outward slide vector once per object!
+    if (o._mode === undefined) {
+      const rp = map.at(Math.max(0, Math.min(207, o.t)))
+      const dx = x - rp.x,
+        dz = z - rp.z
+      const dist = Math.hypot(dx, dz) || 1
+      o._dist = dist
+      // Outward unit vector in Three.js world space (away from road -> never crosses path!)
+      o._ox = dx / dist
+      o._oz = -dz / dist
+      // Snap trigger to an EXACT ms chart note ~1.7s..2.3s ahead of o.t (right in camera view!)
+      o._beat = snapBeat(map.times, Math.max(0, o.t - 2.15))
+      o._beat2 = snapBeat(map.times, Math.max(0, o.t - 1.55))
+
+      // Assign PPT / Dancing-Line entrance choreography matching each act's story mood:
+      // 'static' = exists solidly by default (with beat-synced top accents/lights!)
+      // 'sky'    = slams down from overhead on the beat with landing squash!
+      // 'slide'  = glides horizontally inward from the side on the beat!
+      // 'flip'   = hinges upright 90 deg from flat like a pop-up book!
+      // 'pop'    = elastic spring-bloom on the beat!
+      // 'twirl'  = graceful 360-deg waltz spin-bloom on the beat!
+      // 'rise'   = sharp subterranean thrust on the beat!
+      if (type === 'dining' || type === 'booth' || type === 'seat') {
+        o._mode = 'static' // Restaurant tables exist solidly; chairs & hot dishes animate on beat!
+      } else if (type === 'park' || type === 'orchard') {
+        o._mode = id % 3 === 1 ? 'slide' : 'static' // Stone beds solid/slide; blossoms pop on beat!
+      } else if (type === 'piano') {
+        o._mode = id % 3 === 0 ? 'flip' : id % 3 === 1 ? 'sky' : 'slide'
+      } else if (type === 'files') {
+        o._mode = id % 3 && w >= 2.2 ? 'static' : 'slide'
+      } else if (type === 'audience') {
+        o._mode = dist > 3.7 ? 'static' : id % 2 ? 'flip' : 'slide'
+      } else if (type === 'final') {
+        o._mode = dist > 3.4 ? 'static' : 'twirl'
+      } else if (type === 'post') {
+        o._mode = 'twirl'
+      } else if (type === 'home') {
+        o._mode = id % 3 === 0 ? 'sky' : id % 3 === 1 ? 'slide' : 'pop'
+      } else if (type === 'roof') {
+        o._mode = id % 3 === 0 ? 'static' : 'sky'
+      } else if (type === 'ice' || type === 'snow') {
+        o._mode = id % 3 === 0 ? 'sky' : id % 3 === 1 ? 'slide' : 'rise'
+      } else {
+        // 'lab' (collapsing polar crustal research station!)
+        o._mode = id % 3 === 0 ? 'static' : id % 3 === 1 ? 'slide' : 'sky'
+      }
     }
+
+    const mode = o._mode
+    // Snappy beat-locked animation window (0.58s duration -> crisp musical punch, settled >0.9s before arrival!)
+    const raw =
+      mode === 'static' ? 1 : clamp01((t - o._beat) / 0.62)
+    if (raw <= 0.005) continue
+    const raw2 = clamp01((t - o._beat2) / 0.52)
+    const eQuart = easeOutQuart(raw)
+    const eBack = easeOutBack(raw)
+    const eBack2 = easeOutBack(raw2)
+    const slam = easeSlam(raw)
+
+    let offX = 0,
+      offY = 0,
+      offZ = 0,
+      sXY = 1,
+      sH = 1,
+      yawAnim = 0,
+      pitchAnim = 0
+
+    if (mode === 'sky') {
+      // Slams down from the sky on the beat with impact squash-and-stretch!
+      offY = (1 - slam) * 7.8
+      const squash = raw > 0.68 && raw < 0.96 ? Math.sin(((raw - 0.68) / 0.28) * Math.PI) * 0.16 : 0
+      sXY = 1 + squash * 0.7
+      sH = Math.max(0.15, 1 - squash)
+    } else if (mode === 'slide') {
+      // Glides horizontally inward from outside the corridor right on the beat!
+      const slideDist = (1 - eQuart) * 3.6
+      offX = o._ox * slideDist
+      offZ = o._oz * slideDist
+    } else if (mode === 'flip') {
+      // Hinges 90 deg upright from the floor on the beat!
+      pitchAnim = (1 - eBack) * -1.48
+      sH = Math.max(0.08, eQuart)
+      offY = (1 - eQuart) * -0.45
+    } else if (mode === 'pop') {
+      sXY = Math.max(0.08, Math.min(1.15, eBack))
+      sH = Math.max(0.08, eBack)
+    } else if (mode === 'twirl') {
+      sXY = Math.max(0.08, Math.min(1.12, eBack))
+      sH = Math.max(0.08, eBack)
+      yawAnim = (1 - eQuart) * Math.PI * 1.5
+      offY = (1 - eQuart) * 1.4
+    } else if (mode === 'rise') {
+      offY = (1 - eBack) * -3.4
+      yawAnim = (1 - eQuart) * 0.95 * (id % 2 ? 1 : -1)
+      sXY = 0.35 + 0.65 * eQuart
+    }
+
+    const p = (u, v, h, a, b, c, color, k = 0, angle = 0) =>
+      box(
+        x + offX + u * sXY,
+        y + offY + h * sH,
+        -z + offZ + v * sXY,
+        a * sXY,
+        c * sH,
+        b * sXY,
+        color,
+        k,
+        0,
+        angle + yawAnim,
+        pitchAnim,
+      )
+    // Secondary beat-synced accent (blossoms popping, dishes dropping, screens flashing!)
+    const p2 = (u, v, h, a, b, c, color, k = 0, angle = 0, skyDrop = false) => {
+      if (raw2 <= 0.02) return
+      const s2 = skyDrop ? 1 : Math.max(0.06, Math.min(1.18, eBack2))
+      const drop2 = skyDrop ? (1 - easeSlam(raw2)) * 4.2 : 0
+      box(
+        x + offX + u * sXY,
+        y + offY + h * sH + drop2,
+        -z + offZ + v * sXY,
+        a * s2,
+        c * s2,
+        b * s2,
+        color,
+        k,
+        0,
+        angle + yawAnim,
+      )
+    }
+
+    const chair = (u, v, a, b, sign, color, slideOut = 1) => {
+      const sv = v * slideOut
+      p(u, sv, 0.33, a * 0.86, b * 0.83, 0.65, walnut)
+      p(u, sv, 0.69, a, b, 0.21, color)
+      p(u, sv + sign * b * 0.434, 1.01, a, b * 0.14, 0.66, color)
+      p(u, sv + sign * b * 0.434, 1.36, a, b * 0.16, 0.07, brass)
+    }
+
     if (type === 'dining' || type === 'booth') {
+      // Tables & rugs exist solidly by default; chairs glide out & hot dishes drop in on the beat!
       const big = type === 'dining',
         { w: a, d: b, chairs } = seating(big)
       const cloth = big ? pearl : spruce
       p(0, 0, 0.024, w, d, 0.046, big ? 0xb2754d : wood)
-      for (let s of [-1, 1]) {
-        p(s * a * 0.36, 0, 0.71, 0.24, b * 0.84, 1.39, wood)
-      }
+      for (let s of [-1, 1]) p(s * a * 0.36, 0, 0.71, 0.24, b * 0.84, 1.39, wood)
+      const chairSlide = 0.52 + 0.48 * easeOutQuart(raw2)
       for (const c of chairs)
-        chair(c.u, c.v, c.w, c.d, c.side, big ? velvet : wood)
+        chair(c.u, c.v, c.w, c.d, c.side, big ? velvet : wood, chairSlide)
       p(0, 0, 1.37, a, b, 0.19, wood)
       p(0, 0, 1.49, a + 0.05, b + 0.05, 0.1, cloth)
       p(0, 0, 1.555, 0.54, b + 0.07, 0.044, big ? velvet : brass)
@@ -79,146 +260,212 @@ export function furnish(map, t, box) {
         for (let j of big ? [-1, 1] : [1]) {
           const u = s * a * 0.266,
             v = big ? j * 0.62 : 0
-          p(u, v, 1.59, 0.79, 0.79, 0.094, big ? 0x819999 : pearl, 1)
-          p(u, v, 1.63, 0.63, 0.63, 0.067, pearl, 1)
-          p(u + 0.46, v, 1.58, 0.055, 0.57, 0.04, brass)
-          if (id % 3 === 1) p(u, v, 1.73, 0.41, 0.27, 0.2, 0xd19142, 1)
+          p2(u, v, 1.59, 0.79, 0.79, 0.094, big ? 0x819999 : pearl, 1, 0, true)
+          p2(u, v, 1.63, 0.63, 0.63, 0.067, pearl, 1, 0, true)
+          p2(u + 0.46, v, 1.58, 0.055, 0.57, 0.04, brass, 0, 0, true)
+          if (id % 3 === 1) p2(u, v, 1.73, 0.42, 0.28, 0.22, 0xd19142, 1, 0, true)
         }
-      p(0, 0, 1.84, 0.26, 0.26, 0.54, id % 2 ? spruce : brass)
-      p(0, 0, 2.16, 0.48, 0.47, 0.38, id % 2 ? velvet : pearl, 1)
+      p(0, 0, 1.84, 0.24, 0.24, 0.52, id % 2 ? spruce : brass)
+      p2(0, 0, 2.16, 0.48, 0.48, 0.38, id % 2 ? velvet : warmBulb, id % 2 ? 1 : 4)
     } else if (type === 'seat') {
-      if (w > d * 1.4)
-        for (let s of [-1, 1]) chair((s * w) / 4, 0, w * 0.48, d, 1, velvet)
-      else if (d > w * 1.4) {
-        p(0, 0, 0.42, w, d, 0.84, wood)
-        p(0, 0, 0.89, w, d, 0.13, pearl)
-        p(0, 0, 1.16, 0.85, 0.85, 0.51, brass, 1)
-      } else chair(0, 0, w, d, id % 2 ? 1 : -1, velvet)
+      const nearSouth = z < 47,
+        nearNorth = z > 86
+      if (w > d * 1.35) {
+        const faceSign = nearNorth ? -1 : 1
+        for (let s of [-1, 1]) chair((s * w) / 4, 0, w * 0.46, d, faceSign, velvet)
+      } else if (d > w * 1.35 || nearSouth || nearNorth) {
+        p(0, 0, 0.45, w, d, 0.9, wood)
+        p(0, 0, 0.94, w + 0.04, d + 0.04, 0.12, marble)
+        p2(0, 0, 1.24, Math.min(w, d) * 0.45, Math.min(w, d) * 0.45, 0.5, id % 2 ? brass : spruce, 1)
+        if (id % 2)
+          p2(0, 0, 1.62, Math.min(w, d) * 0.55, Math.min(w, d) * 0.55, 0.36, warmBulb, 4)
+      } else {
+        p(0, 0, 0.36, w * 0.92, d * 0.92, 0.72, terracotta)
+        p(0, 0, 0.74, w * 0.96, d * 0.96, 0.08, brass)
+        p2(0, 0, 1.22, w * 0.76, d * 0.76, 0.85, 0x3b7a4a, 1)
+        p2(0.08, -0.05, 1.74, w * 0.52, d * 0.52, 0.62, 0x5c9b52, 1)
+      }
     } else if (type === 'park' || type === 'orchard') {
-      const tall = id % 5 === 0,
-        edge = id % 3 === 0
-      if (edge) p(0, 0, 0.18, w, d, 0.36, 0xb48a66, 6)
-      p(
-        0,
-        0,
-        edge ? 0.51 : 0.28,
-        w,
-        d,
-        edge ? 0.54 : 0.56,
-        id % 2 ? 0x49804f : 0x659845,
-        6,
-      )
-      const n = Math.ceil((w * d) / 3)
+      // Stone beds grounded; shrubs & apricot/cherry trees burst into bloom right on the beat!
+      const blossom = id % 3 === 0
+      p(0, 0, 0.22, w, d, 0.44, 0xc9a882, 6)
+      p(0, 0, 0.54, w * 0.94, d * 0.94, 0.34, id % 2 ? 0x3f7b47 : 0x558f41, 6)
+      const n = Math.min(6, Math.max(2, Math.ceil((w * d) / 3.5)))
       for (let j = 0; j < n; j++) {
-        const u = 0.38 * w * Math.sin(13 * j + id),
-          v = 0.37 * d * Math.cos(j * 17 - id)
-        p(
+        const u = 0.24 * w * Math.sin(13 * j + id),
+          v = 0.24 * d * Math.cos(j * 17 - id)
+        p2(
           u,
           v,
-          edge ? 0.79 : 0.57,
-          0.72,
-          0.65,
-          0.45,
-          edge ? (j % 3 ? 0xf99181 : pearl) : 0x88ab47,
+          0.86,
+          Math.min(0.85, w * 0.36),
+          Math.min(0.85, d * 0.36),
+          0.54,
+          blossom ? (j % 2 ? 0xff9e9e : pearl) : 0x7cb04b,
           1,
         )
       }
-      if (tall && w > 3 && d > 3) {
-        p(0, 0, 1, 0.36, 0.36, 1.9, wood)
-        p(0, 0, 2.16, w * 0.69, d * 0.69, 1.98, 0xe99a97, 1)
-        p(-0.38, 0.1, 2.86, w * 0.58, d * 0.56, 1.5, 0xffc1b0, 1)
+      if (w > 2.4 && d > 2.4 && id % 3 !== 1) {
+        p2(0, 0, 1.25, 0.34, 0.34, 2.1, wood)
+        p2(0, 0, 2.48, w * 0.66, d * 0.66, 1.88, blossom ? 0xf6a3a1 : 0x578e47, 1)
+        p2(-0.26, 0.14, 3.15, w * 0.48, d * 0.48, 1.38, blossom ? 0xffcdc3 : 0x84b85b, 1)
+      } else if (w > 1.8 && id % 7 === 0) {
+        p(0, 0, 0.92, 0.24, 0.24, 0.5, marble)
+        p2(0, 0, 1.28, 0.42, 0.42, 0.32, warmBulb, 4)
+        p(0, 0, 1.54, 0.66, 0.66, 0.24, 0x6f7c85, 2)
       }
     } else if (type === 'piano') {
-      const n = Math.max(1, Math.round(w / 0.86))
-      const down = Math.exp(-Math.abs(t - o.t) * 12)
-      p(0, 0, 0.18, w, d, 0.36, walnut)
-      for (let j = 0; j < n; j++) {
-        const u = w * ((j + 0.5) / n - 0.5)
-        p(
-          u,
-          0,
-          0.48 - 0.1 * down,
-          w / n - 0.036,
-          d,
-          0.32,
-          down > 0.5 ? brass : pearl,
-        )
-        if ((j + id) % 3)
-          p(u, -d * 0.23, 0.72 - 0.1 * down, 0.32, d * 0.53, 0.2, iron)
+      // Gothic Meichuan Manor: Hinge-Flip Cabinets, Sky-Drop Candelabra & Lateral-Slide Divans!
+      const smallBlock = Math.min(w, d) < 1.1
+      if (smallBlock) {
+        p(0, 0, 0.48, w, d, 0.96, marble)
+        p(0, 0, 0.98, w * 1.02, d * 1.02, 0.1, brass)
+        p2(0, 0, 1.26, w * 0.66, d * 0.66, 0.44, velvet, 1)
+      } else if (id % 3 === 0) {
+        p(0, 0, 0.9, w, d, 1.8, walnut)
+        p(0, 0, 1.84, w * 0.94, d * 0.94, 0.1, 0x341918)
+        for (const sx of [-0.42, 0.42])
+          for (const sz of [-0.42, 0.42])
+            p(sx * w, sz * d, 1.94, 0.18, 0.18, 0.16, brass, 1)
+        p2(0, 0, 2.08, Math.min(0.62, w * 0.32), Math.min(0.62, d * 0.32), 0.44, marble, 1)
+        p2(0, 0, 2.42, Math.min(0.75, w * 0.4), Math.min(0.75, d * 0.4), 0.38, id % 2 ? velvet : brass, 1)
+        for (let lv of [0.52, 1.02, 1.48])
+          p(0, 0, lv, w * 0.88, d * 0.94, 0.22, lv === 1.02 ? velvet : pearl)
+      } else if (id % 3 === 1) {
+        p(0, 0, 0.56, w, d, 1.12, walnut)
+        p(0, 0, 1.16, w + 0.04, d + 0.04, 0.1, marble)
+        p(0, 0, 1.46, 0.18, 0.18, 0.52, brass)
+        for (const cx of [-0.28, 0, 0.28]) {
+          p(cx, 0, 1.72, 0.08, 0.08, 0.26, pearl)
+          p2(cx, 0, 1.9, 0.14, 0.14, 0.18, warmBulb, 4)
+        }
+      } else {
+        p(0, 0, 0.36, w, d, 0.72, velvet)
+        p(0, 0, 0.76, w * 0.94, d * 0.94, 0.14, 0x761d34)
+        p(0, 0, 0.1, w, d, 0.12, brass)
       }
     } else if (type === 'audience' || type === 'final') {
-      const n = Math.max(1, Math.round(w / 1.6)),
-        m = Math.max(1, Math.round(d / 1.7))
-      for (let i = 0; i < n; i++)
-        for (let j = 0; j < m; j++)
-          chair(
-            w * ((i + 0.5) / n - 0.5),
-            d * ((j + 0.5) / m - 0.5),
-            (w / n) * 0.96,
-            (d / m) * 0.96,
-            -1,
-            velvet,
-          )
-    } else if (type === 'ice' || type === 'snow') {
-      const h = 0.38 + (id % 6) * 0.094
-      p(0, 0, h * 0.36, w, d, h * 0.72, 0x8ecadd, 6)
-      p(0, 0, h * 0.76, w * 0.97, d * 0.97, h * 0.52, 0xd6f9ff, 1)
-      if (w > 1.5 && id % 4 === 0)
-        p(0.15, 0, h * 1.35, w * 0.58, d * 0.65, h * 1.34, 0x80b9cd, 2)
-    } else if (type === 'files') {
-      if (id % 3 && w >= 2.6) {
-        p(0, 0, 0.6, w * 0.87, d * 0.91, 1.2, wood)
-        p(0, 0, 1.23, w, d, 0.13, walnut)
-        p(-0.41, 0, 1.35, 1.07, 1.44, 0.12, pearl, 0, 0.2)
-        p(0.74, 0, 1.51, 0.25, 0.25, 0.59, brass)
-        p(0.74, 0, 1.92, 0.85, 0.63, 0.52, spruce, 2)
+      const smallBlock = Math.min(w, d) < 1.1
+      if (smallBlock) {
+        p(0, 0, 0.45, w, d, 0.9, velvet)
+        p(0, 0, 0.94, w, d, 0.12, brass)
+        p2(0, 0, 1.26, w * 0.72, d * 0.72, 0.48, type === 'final' ? 0xff7b8e : pearl, 1)
       } else {
-        p(0, 0, 0.7, w, d, 1.4, iron)
-        for (let j of [0.34, 1.02]) {
-          p(0, d * 0.495, j, w * 0.91, 0.06, 0.53, 0x4e717d)
-          p(0, d * 0.524, j, w * 0.27, 0.11, 0.12, brass)
+        const n = Math.max(1, Math.round(w / 1.6)),
+          m = Math.max(1, Math.round(d / 1.7))
+        for (let i = 0; i < n; i++)
+          for (let j = 0; j < m; j++) {
+            const cu = w * ((i + 0.5) / n - 0.5),
+              cv = d * ((j + 0.5) / m - 0.5)
+            chair(cu, cv, (w / n) * 0.94, (d / m) * 0.94, 1, velvet)
+            // In Act 14 Finale ('final'), outer seats have enthusiastic concertgoers watching Qianxia!
+            if (type === 'final' && o._dist > 3.6 && (id + i + j) % 2 === 0) {
+              const cheer = Math.abs(Math.sin(t * 6 + id + i)) * 0.12
+              p(cu, cv - 0.05, 1.12 + cheer, 0.56, 0.44, 0.62, (id + i) % 3 ? 0x263850 : 0x5d2e46, 1)
+              p(cu, cv - 0.05, 1.62 + cheer, 0.46, 0.46, 0.48, 0xffc69c, 1)
+              p(cu, cv - 0.1, 1.74 + cheer, 0.5, 0.48, 0.44, 0x36242c, 1)
+            }
+          }
+      }
+    } else if (type === 'ice' || type === 'snow') {
+      // Arctic: Sky-Meteor Ice Slam, Lateral Ice-Floe Drift & Crevasse Crystal Thrust!
+      const isSnow = type === 'snow'
+      const h = 0.82 + (id % 5) * 0.24
+      p(0, 0, h * 0.45, w, d, h * 0.9, isSnow ? 0x367899 : 0x226688, 6)
+      p(0, 0, h * 0.96, w * 0.86, d * 0.86, 0.26, isSnow ? 0xf0fcff : 0x7fd4e8, 6)
+      if (Math.min(w, d) >= 1.0 && id % 3 === 0) {
+        p2(0, 0, h + 0.7, w * 0.52, d * 0.52, 1.45, 0x4ca4c6, 2)
+        p2(0.1, -0.08, h + 0.48, w * 0.34, d * 0.34, 0.98, 0xd4f8ff, 2)
+      } else if (isSnow && Math.min(w, d) >= 1.4 && id % 5 === 2) {
+        p2(0, 0, h + 0.36, w * 0.55, d * 0.55, 0.52, 0xe07b39, 0, 0, true)
+        p2(0, 0, h + 0.64, w * 0.57, d * 0.57, 0.08, iron, 0, 0, true)
+      }
+    } else if (type === 'files') {
+      // Police HQ: Static desks with beat-dropped case dossiers & lateral-slamming file cabinets!
+      if (id % 3 && w >= 2.2) {
+        p(0, 0, 0.6, w * 0.92, d * 0.92, 1.2, wood)
+        p(0, 0, 1.24, w, d, 0.12, walnut)
+        p(-0.36, -0.1, 1.62, 0.82, 0.14, 0.56, iron)
+        p2(-0.36, -0.02, 1.62, 0.72, 0.06, 0.44, 0x7ad6e8, 4)
+        p2(0.18, 0.16, 1.36, 0.75, 0.55, 0.14, pearl, 0, 0.22, true) // dossier slams onto desk!
+        p(0.55, -0.1, 1.52, 0.2, 0.2, 0.5, brass)
+        p(0.55, -0.1, 1.84, 0.62, 0.48, 0.38, spruce, 2)
+      } else {
+        const drawerOut = (1 - easeOutQuart(raw2)) * 0.52
+        p(0, 0, 0.78, w, d, 1.56, iron)
+        for (let [idx, j] of [0.42, 1.12].entries()) {
+          const pull = idx === 1 ? drawerOut : 0
+          p(0, d * 0.48 + pull, j, w * 0.88, 0.08 + pull, 0.52, 0x4e717d)
+          p(0, d * 0.52 + pull, j, w * 0.26, 0.08, 0.1, brass)
         }
       }
     } else if (type === 'post') {
-      p(0, 0, 0.14, 1, 1, 0.28, iron, 1)
-      p(0, 0, 0.64, 0.18, 0.18, 1.1, brass)
-      p(0, 0, 1.29, 0.47, 0.47, 0.48, brass, 1)
+      p(0, 0, 0.52, w, d, 1.04, marble)
+      p(0, 0, 1.08, w, d, 0.12, brass)
+      p(0, 0, 1.44, w * 0.76, d * 0.76, 0.56, 0xe85a71, 1)
+      p(0.12, -0.1, 1.66, w * 0.48, d * 0.48, 0.36, pearl, 1)
     } else if (type === 'home') {
-      if (w > 2.7 && d > 2.7) {
-        // Open books, raised spine, facing pages and a silk bookmark.
-        p(0, 0, 0.26, w, d, 0.52, id % 2 ? velvet : spruce)
-        for (const s of [-1, 1]) {
-          p(s * w * 0.247, 0, 0.66, w * 0.475, d * 0.94, 0.35, pearl)
-          for (let j = -2; j <= 2; j++)
-            p(
-              s * w * 0.247,
-              j * d * 0.12,
-              0.847,
-              w * (j === 2 ? 0.22 : 0.35),
-              0.055,
-              0.016,
-              wood,
-            )
-        }
-        p(0.17, d * 0.15, 0.864, 0.15, d * 0.7, 0.04, velvet)
+      if (w >= 2.2 && d >= 2.2 && id % 3 === 0) {
+        p(0, 0.35 * d, 0.48, w, d * 0.3, 0.96, spruce)
+        p(0, 0.12 * d, 0.28, w, d * 0.44, 0.56, 0x3b817c)
+        p(0, -0.28 * d, 0.26, w * 0.72, d * 0.36, 0.52, wood)
+        p2(-0.28, -0.28 * d, 0.62, 0.26, 0.26, 0.22, pearl, 0, 0, true)
+        p2(0.28, -0.28 * d, 0.62, 0.26, 0.26, 0.22, brass, 0, 0, true)
+      } else if (id % 3 === 1) {
+        p(0, 0, 0.82, w, d, 1.64, wood)
+        p(0, 0, 1.68, w, d, 0.1, walnut)
+        for (let lv of [0.42, 0.86, 1.3])
+          p(0, 0, lv, w * 0.86, d * 0.92, 0.24, [velvet, spruce, pearl][(id + Math.round(lv * 3)) % 3])
       } else {
-        const n = 2 + (id % 3)
-        for (let j = 0; j < n; j++) {
-          const col = [spruce, velvet, iron, wood][(id + j) % 4]
-          p(0, 0, 0.14 + j * 0.31, w, d, 0.28, col)
-          p(w * 0.025, 0, 0.14 + j * 0.31, w * 0.946, d * 0.984, 0.18, pearl)
-          p(-w * 0.46, 0, 0.14 + j * 0.31, 0.16, d, 0.3, col)
+        p(0, 0, 0.46, w, d, 0.92, walnut)
+        p(0, 0, 0.96, w, d, 0.09, pearl)
+        if (id % 2) {
+          p(0, 0, 1.32, 0.2, 0.2, 0.6, brass)
+          p2(0, 0, 1.72, Math.min(w, d) * 0.6, Math.min(w, d) * 0.6, 0.46, warmBulb, 4)
+        } else {
+          p2(0, 0, 1.34, Math.min(w, d) * 0.66, Math.min(w, d) * 0.66, 0.74, 0x458b55, 1)
         }
       }
+    } else if (type === 'roof') {
+      if (id % 3 === 0) {
+        p(0, 0, 0.34, w, d, 0.68, iron)
+        p2(0, 0, 0.74, w * 0.86, d * 0.86, 0.16, 0xffd584, 4)
+      } else if (id % 3 === 1) {
+        p(0, 0, 0.56, w, d, 1.12, 0x5c6e7f)
+        p(0, 0, 1.16, w * 0.92, d * 0.92, 0.1, iron)
+        const fan = Math.min(w, d) * 0.54
+        p(0, 0, 1.25, fan, 0.12, 0.06, 0x223242, 0, t * 11 + id)
+        p(0, 0, 1.25, 0.12, fan, 0.06, 0x223242, 0, t * 11 + id)
+      } else {
+        p(0, 0, 0.52, w, d, 1.04, 0x415364)
+        p(0, 0, 1.22, 0.18, 0.18, 0.42, brass)
+        const blink = Math.sin(t * 6 + id) > 0 ? 0xff3b4e : 0x7a1c28
+        p2(0, 0, 1.5, 0.34, 0.34, 0.34, blink, 4)
+      }
     } else {
-      const h = id % 3 === 1 ? 0.68 : 1.12
-      p(0, 0, h * 0.5, w, d, h, iron)
-      p(0, 0, h, w * 0.96, d * 0.96, 0.12, type === 'lab' ? 0x60919b : 0x888fa0)
-      for (const j of [-1, 1])
-        p(j * w * 0.32, 0, h + 0.07, 0.08, d, 0.05, brass)
-      if (type === 'lab' && w > 2 && id % 3 === 2) {
-        p(0, -d * 0.23, h + 0.43, w * 0.65, 0.2, 0.81, iron)
-        p(0, -d * 0.23 + 0.13, h + 0.43, w * 0.54, 0.08, 0.64, 0x77e0c9, 4)
+      // Zhongfeng Polar Crustal Lab: Static Cryo-Pods Igniting on Beat + Hydraulic Lateral Racks + Sky-Slam Benches!
+      const smallBlock = Math.min(w, d) < 1.1
+      if (smallBlock) {
+        p(0, 0, 0.56, w, d, 1.12, iron)
+        p2(0, 0, 1.18, w * 0.84, d * 0.84, 0.24, cyanGlow, 4)
+      } else if (id % 3 === 0) {
+        p(0, 0, 0.32, w, d, 0.64, iron)
+        p(0, 0, 1.08, w * 0.78, d * 0.78, 0.92, 0x4bb9c7, 1)
+        p2(0, 0, 1.08, w * 0.52, d * 0.52, 0.76, cyanGlow, 4)
+        p(0, 0, 1.64, w * 0.92, d * 0.92, 0.18, iron)
+      } else if (id % 3 === 1) {
+        p(0, 0, 0.82, w, d, 1.64, 0x1d2e3f)
+        p(0, 0, 1.68, w * 0.92, d * 0.92, 0.1, 0x355366)
+        for (const gx of [-0.24, 0.24])
+          p(gx * w, 0, 1.78, w * 0.32, d * 0.68, 0.1, 0x13202c)
+        p2(0, 0, 1.82, w * 0.14, d * 0.76, 0.12, cyanGlow, 4)
+        for (let lv of [0.55, 1.05, 1.42])
+          p2(0, d * 0.48, lv, w * 0.76, 0.06, 0.1, lv === 1.42 ? 0xff5a6a : cyanGlow, 4)
+      } else {
+        p(0, 0, 0.52, w, d, 1.04, 0x2c4257)
+        p(0, 0, 1.08, w, d, 0.12, 0x8bb1bd)
+        p(0, -d * 0.2, 1.48, w * 0.66, 0.18, 0.68, iron)
+        p2(0, -d * 0.11, 1.48, w * 0.56, 0.08, 0.54, cyanGlow, 4)
       }
     }
   }

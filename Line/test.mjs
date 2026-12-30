@@ -13,6 +13,7 @@ for (const fps of [30, 60, 120])
     assert(!r.dead)
     assert.equal(r.diamonds.length, notes === map.times ? 10 : 3)
   }
+assert.equal(saves.length, 6)
 for (const s of saves) {
   assert(!air(s))
   const r = new Run(map)
@@ -26,16 +27,34 @@ for (const s of saves) {
   assert(!q.dead)
   assert.equal(q.crowns, 2)
 }
-const mixed = new Run(map)
-for (let index = 0; index < saves.length; index++) {
-  const s = saves[index]
-  mixed.advance(s + 0.02, map.times)
+// Verify paired checkpoints: reviving at CP 1 and again at CP 2 still consumes only Crown 1.
+const pairTest = new Run(map)
+pairTest.advance(saves[0] + 0.02, map.times)
+assert.equal(pairTest.crowns, 1)
+const afterFirst = pairTest.revive()
+assert.equal(afterFirst.crowns, 0)
+afterFirst.advance(saves[1] + 0.02, map.times.filter((t) => t > saves[0]))
+assert.equal(afterFirst.crowns, 0)
+const afterSecond = afterFirst.revive()
+assert.equal(afterSecond.t, saves[1])
+assert.equal(afterSecond.crowns, 0)
+// Advancing to Crown 2 & Crown 3 yields 2 unspent crowns (Crown 1 remains spent).
+afterSecond.advance(208, map.times.filter((t) => t > saves[1]))
+assert(!afterSecond.dead)
+assert.equal(afterSecond.crowns, 2)
+
+// Reviving once in each of the 3 crown groups consumes all 3 crowns.
+let mixed = new Run(map)
+for (let group = 0; group < 3; group++) {
+  const s = saves[group * 2 + (group % 2)] // mix crown & beacon checkpoints
+  mixed.advance(s + 0.02, map.times.filter((t) => t > mixed.t))
   const fail = mixed.revive()
   fail.advance(s + 3)
   assert(fail.dead)
   const retry = fail.revive()
-  assert.equal(retry.crowns, index)
+  assert.equal(retry.crowns, 0)
   assert.equal(retry.t, s)
+  mixed = retry
 }
 const flight = new Run(map, 109)
 flight.turn()

@@ -4,11 +4,11 @@ export function seating(big) {
   const chairs = []
   for (const side of [-1, 1]) {
     if (big)
-      for (const u of [-1.12, 1.12])
-        chairs.push({ u, v: side * 1.88, w: 1.42, d: 1.37, side })
-    else chairs.push({ u: 0, v: side * 1.21, w: 1.63, d: 0.96, side })
+      for (const u of [-1.1, 1.1])
+        chairs.push({ u, v: side * 1.88, w: 1.32, d: 1.24, side })
+    else chairs.push({ u: 0, v: side * 1.18, w: 1.5, d: 0.88, side })
   }
-  return { w: big ? 4.05 : 2.86, d: big ? 2.39 : 1.64, chairs }
+  return { w: big ? 4.05 : 2.78, d: big ? 2.39 : 1.58, chairs }
 }
 // Plan in chart coordinates. The smallest bay is an eighth note at 168 BPM.
 // Mark the cells needed by the player; fit furniture in the remaining space.
@@ -26,27 +26,28 @@ export function plan(roads, at) {
   const bay = 25 / 14,
     objects = []
   const key = (x, z) => x * 4096 + z
+  const mainEdges = roads.filter((e) => !e.alt)
+
   function room(a, b, pitch, type) {
     const occupied = new Set(),
+      roadCells = new Set(),
       candidates = new Map()
     const cell = (x, z) => key(x, z)
     const kind = type === 'dining'
-    const mark = (x, z) => {
+    const small = pitch < 1
+    const dirs8 = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+      [1, 1],
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+    ]
+    const markRoad = (x, z) => {
+      roadCells.add(cell(x, z))
       occupied.add(cell(x, z))
-      for (const [dx, dz] of [
-        [1, 0],
-        [0, 1],
-        [-1, 0],
-        [0, -1],
-        [1, 1],
-        [-1, -1],
-        [1, -1],
-        [-1, 1],
-      ]) {
-        let u = x + dx,
-          v = z + dz
-        candidates.set(cell(u, v), [u, v])
-      }
     }
     for (const e of roads) {
       if (e.b < a - 0.35 || e.a > b + 0.35) continue
@@ -60,15 +61,89 @@ export function plan(roads, at) {
           j <= Math.ceil(e.Z / pitch - 0.05);
           j++
         )
-          mark(i, j)
+          markRoad(i, j)
     }
+
+    // In fine-grid (sixteenth-note) sections, keep a generous 1-cell buffer
+    // around all road cells so corridors are wide (~1.3-1.5u) instead of 0.67u.
+    // Only release specific inside-elbow cells needed to block illegal bypasses.
+    const elbowCells = new Set()
+    if (small) {
+      // Find exact 3-to-1 bypass corner cells of consecutive turns within [a, b].
+      // Bypassing e0->e1->e2->e3 cuts through (e2.X, e0.Z) when e0 is horizontal,
+      // or (e0.X, e2.Z) when e0 is vertical. Releasing only those cells keeps
+      // all straightaways and outer walls wide (~1.3-1.6u) while blocking shortcuts.
+      for (let k = 0; k < mainEdges.length - 2; k++) {
+        const e0 = mainEdges[k],
+          e1 = mainEdges[k + 1],
+          e2 = mainEdges[k + 2]
+        if (e2.b < a - 0.4 || e0.a > b + 0.4) continue
+        const bx = e0.vertical ? e0.X : e2.X
+        const bz = e0.vertical ? e2.Z : e0.Z
+        const fx = bx / pitch,
+          fz = bz / pitch
+        const is =
+          Math.abs(fx - Math.round(fx)) > 0.24
+            ? [Math.floor(fx), Math.ceil(fx)]
+            : [Math.round(fx)]
+        const js =
+          Math.abs(fz - Math.round(fz)) > 0.24
+            ? [Math.floor(fz), Math.ceil(fz)]
+            : [Math.round(fz)]
+        for (const ci of is)
+          for (const cj of js)
+            if (!roadCells.has(cell(ci, cj))) {
+              elbowCells.add(cell(ci, cj))
+              candidates.set(cell(ci, cj), [ci, cj])
+            }
+      }
+      // Expand occupied by 1 cell in cardinal + diagonal directions around roadCells,
+      // except for elbowCells that block illegal shortcuts.
+      for (const k of roadCells) {
+        const rx = Math.round(k / 4096),
+          rz = k - rx * 4096
+        for (const [dx, dz] of dirs8) {
+          const u = rx + dx,
+            v = rz + dz
+          const ck = cell(u, v)
+          if (!elbowCells.has(ck)) occupied.add(ck)
+        }
+      }
+      // Build candidate ring around the widened corridor (2 cells from road)
+      for (const k of occupied) {
+        const rx = Math.round(k / 4096),
+          rz = k - rx * 4096
+        for (const [dx, dz] of dirs8) {
+          const u = rx + dx,
+            v = rz + dz
+          const ck = cell(u, v)
+          if (!occupied.has(ck)) candidates.set(ck, [u, v])
+        }
+      }
+    } else {
+      for (const k of roadCells) {
+        const rx = Math.round(k / 4096),
+          rz = k - rx * 4096
+        for (const [dx, dz] of dirs8) {
+          const u = rx + dx,
+            v = rz + dz
+          const ck = cell(u, v)
+          if (!occupied.has(ck)) candidates.set(ck, [u, v])
+        }
+      }
+    }
+
     function put(i, j, w, d, name) {
       for (let u = i; u < i + w; u++)
         for (let v = j; v < j + d; v++) {
           const s = ((u + v) * pitch) / 10
+          const wx = u * pitch
           if (
             occupied.has(cell(u, v)) ||
             (kind && (u < 64 || u > 95 || v < 24 || v > 52)) ||
+            ((type === 'park' || type === 'orchard') &&
+              wx > 63.4 &&
+              wx < 75.9) ||
             s < a - 0.06 ||
             s > b + 0.06
           )
@@ -78,9 +153,9 @@ export function plan(roads, at) {
         for (let v = j; v < j + d; v++) occupied.add(cell(u, v))
       const x = (i + (w - 1) / 2) * pitch,
         z = (j + (d - 1) / 2) * pitch
-      // Leave more space on the sixteenth-note grid. Both meshes and
-      // centre-contact tests use these reduced footprints.
-      const gap = kind ? 0.19 : pitch < 1 ? 0.44 : 0.29
+      // Generous clearance gap: widens concave corridors comfortably while
+      // keeping rendered meshes and centre-contact tests 100% identical.
+      const gap = kind ? 0.28 : small ? 0.36 : 0.48
       objects.push({
         x,
         z,
@@ -94,6 +169,7 @@ export function plan(roads, at) {
       })
       return true
     }
+
     if (kind) {
       // Rectangular dining room, x=112..172, z=41..94. Tables use a
       // regular four-by-four seating bay and a separate service aisle.
@@ -103,9 +179,34 @@ export function plan(roads, at) {
           put(i, j, 3, 3, 'dining')
         }
     }
-    // Fill the inside of each elbow first. The gaps between objects are
-    // physically open, not backed by an invisible collision fence.
-    const small = pitch < 1
+
+    // Place compact inside-elbow blockers first in fine-grid sections so they
+    // cleanly guard tight 16th-note turns without squeezing outer straights.
+    if (small) {
+      for (const ck of elbowCells) {
+        if (occupied.has(ck)) continue
+        const i = Math.round(ck / 4096),
+          j = ck - i * 4096
+        const s = ((i + j) * pitch) / 10
+        if (s < a - 0.04 || s > b + 0.04) continue
+        // Try a modest 2x2 or 1x2/2x1 if it fits away from roads, else 1x1
+        let fits = false
+        for (const [w, d] of [
+          [2, 2],
+          [2, 1],
+          [1, 2],
+        ]) {
+          for (const dx of [0, 1 - w])
+            for (const dz of [0, 1 - d]) {
+              if (!fits) fits = put(i + dx, j + dz, w, d, type)
+            }
+          if (fits) break
+        }
+        if (!fits) put(i, j, 1, 1, type)
+      }
+    }
+
+    // Fill the surrounding corridor flanks with substantial, readable low-poly sets.
     for (const [i, j] of candidates.values()) {
       if (occupied.has(cell(i, j))) continue
       const s = ((i + j) * pitch) / 10
@@ -122,7 +223,9 @@ export function plan(roads, at) {
           ]
         : small
           ? [
+              [4, 4],
               [4, 3],
+              [3, 4],
               [3, 3],
               [2, 3],
               [3, 2],
@@ -152,6 +255,44 @@ export function plan(roads, at) {
       }
       if (!fits) put(i, j, 1, 1, style)
     }
+
+    // Second outer scenic ring: fills behind-the-flank gaps so every concave
+    // corridor looks lush, continuous, and tightly enclosed without blank seams.
+    if (!kind && type !== 'audience') {
+      const ring2 = new Map()
+      for (const [ci, cj] of candidates.values()) {
+        for (const [dx, dz] of dirs8) {
+          const u = ci + dx,
+            v = cj + dz
+          const ck = cell(u, v)
+          if (!occupied.has(ck)) ring2.set(ck, [u, v])
+        }
+      }
+      for (const [i, j] of ring2.values()) {
+        if (occupied.has(cell(i, j))) continue
+        const s = ((i + j) * pitch) / 10
+        if (s < a - 0.04 || s > b + 0.04) continue
+        if (type === 'park' && s < 4.5 && (i + j) % 3 === 0) continue
+        let fits = false
+        for (const [w, d] of small
+          ? [
+              [3, 3],
+              [3, 2],
+              [2, 3],
+              [2, 2],
+            ]
+          : [
+              [2, 2],
+              [2, 1],
+              [1, 2],
+            ]) {
+          if (!fits) fits = put(i, j, w, d, type)
+          if (fits) break
+        }
+        if (!fits) put(i, j, 1, 1, type)
+      }
+    }
+
     if (type === 'audience') {
       // Keep the proscenium and the two soloists clear. Side banks share
       // the central seating grid, with cross aisles every fourth row.
@@ -173,6 +314,7 @@ export function plan(roads, at) {
         }
     }
   }
+
   room(0, 7.06, bay, 'park')
   room(8.3, 16.25, bay, 'orchard')
   room(16.25, 26.48, bay, 'dining')
@@ -184,15 +326,17 @@ export function plan(roads, at) {
   room(122.25, 141.35, bay / 2, 'ice')
   room(149.2, 161.8, bay / 2, 'snow')
   room(165.6, 188.4, bay / 2, 'lab')
-  room(189, 200.88, bay / 2, 'final')
-  // Three brass rope posts between the balcony and final stage.
+  room(188.6, 200.88, bay / 2, 'final')
+
+  // Three ornate floral pedestals between the balcony and final stage
+  // (visual base matches the 0.86 x 0.86 collision footprint 1:1).
   for (const i of [590, 591, 618]) {
     const a = roads[i],
       b = roads[i + 2]
     const x = a.vertical ? a.X : b.X,
       z = a.vertical ? b.Z : a.Z
     const t = (x + z) / 10
-    objects.push({ x, z, t, y: at(t).y, w: 1, d: 1, type: 'post', id: i })
+    objects.push({ x, z, t, y: at(t).y, w: 0.86, d: 0.86, type: 'post', id: i })
   }
   return objects
 }

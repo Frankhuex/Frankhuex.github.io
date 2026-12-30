@@ -2,7 +2,14 @@ import { terrain } from './terrain.mjs'
 export const half = 0.32,
   gravity = 14
 export const speed = 10,
-  saves = [60.55, 95.65, 154.8],
+  // 6 checkpoints grouped in pairs; indices 0, 2, 4 hold the 3 crowns,
+  // indices 1, 3, 5 are paired beacon checkpoints governed by the same crown.
+  saves = [29.55, 60.65, 95.7, 127.95, 151.95, 180.45],
+  crownSaves = [saves[0], saves[2], saves[4]],
+  checkpointGroup = (s) => {
+    const i = saves.indexOf(s)
+    return i < 0 ? -1 : Math.floor(i / 2)
+  },
   flights = [
     [27.37, 28.35, 0, 0],
     [108.72, 111.14, 12, 5],
@@ -116,6 +123,7 @@ export class Run {
     this.turns = 0
     this.diamonds = []
     this.checkpoints = []
+    this.collected = []
     this.spent = []
     this.trail = []
     this.flying = air(t)
@@ -192,7 +200,7 @@ export class Run {
           break
         }
       }
-      if (this.map.touches(this.x, this.z, this.y)) {
+      if (!this.flying && this.map.touches(this.x, this.z, this.y)) {
         this.dead = 'wall'
         break
       }
@@ -203,7 +211,13 @@ export class Run {
             this.diamonds.push(g)
         }
       // x + z = speed * t, including on the alternate roads.
-      for (const s of saves) if (prev < s && t >= s) this.checkpoints.push(s)
+      for (const s of saves)
+        if (prev < s && t >= s) {
+          this.checkpoints.push(s)
+          const g = checkpointGroup(s)
+          if (crownSaves.includes(s) && !this.collected.includes(g))
+            this.collected.push(g)
+        }
       if (t === n) {
         if (this.flying) throw new Error('自动演奏在空中遇到转弯点 ' + n)
         this.turn()
@@ -213,13 +227,15 @@ export class Run {
   revive() {
     let s = this.checkpoints.at(-1)
     if (!s) return
+    const g = checkpointGroup(s)
     const r = new Run(this.map, s)
     r.checkpoints = this.checkpoints.slice()
-    r.spent = [...new Set([...this.spent, s])]
+    r.collected = this.collected.slice()
+    r.spent = [...new Set([...this.spent, g])]
     r.diamonds = this.diamonds.filter((g) => g < s)
     return r
   }
   get crowns() {
-    return this.checkpoints.length - this.spent.length
+    return this.collected.filter((g) => !this.spent.includes(g)).length
   }
 }

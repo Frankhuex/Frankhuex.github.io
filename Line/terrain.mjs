@@ -1,4 +1,4 @@
-import { flat, stars, plan, seating } from './furnishing.mjs'
+import { flat, river, stars, plan, seating } from './furnishing.mjs'
 // Cross sections perpendicular to the diagonal of equal travel time.
 // End caps use the actual axis of movement to retain precise flight timing.
 function clip(poly, axis, limit, sign) {
@@ -107,19 +107,20 @@ export function terrain(roads, at, flights, speed, half, alternate) {
       const margin = concave ? 0.64 : -0.64
       // d=x-z. A square extends 2*half in this coordinate.
       const room =
-        (branch ? 0.94 : 1.22) +
-        0.16 * Math.sin(t * 5.2) +
-        0.08 * Math.sin(t * 13.5)
+        (branch ? 1.02 : 1.32) +
+        0.14 * Math.sin(t * 5.2) +
+        0.07 * Math.sin(t * 13.5)
       const width =
         t >= 7.18 && t <= 8.18
-          ? 1.52
+          ? 1.56
           : Math.abs(t - 31.88) < 0.29 ||
               Math.abs(t - 112.77) < 0.22 ||
+              Math.abs(t - 114.73) < 0.22 ||
               Math.abs(t - 121.16) < 0.22
             ? 1.04
             : concave
               ? margin + room
-              : Math.max(0.87, room - 0.18)
+              : Math.max(0.98, room - 0.12)
       const lo = Math.min(a, b),
         hi = Math.max(a, b)
       return {
@@ -139,6 +140,10 @@ export function terrain(roads, at, flights, speed, half, alternate) {
         const p = at(next[0])
         poly = clip(poly, p.dir, (p.dir ? p.z : p.x) - half, -1)
       }
+      // Keep both riverbanks perpendicular (along Z) to the X-axis timber bridge.
+      if (floor && t < river[0]) poly = clip(poly, 0, at(river[0]).x, -1)
+      if (floor && t > river[1] && t < 16)
+        poly = clip(poly, 0, at(river[1]).x, 1)
       if (poly.length < 3) return
       const q = shape(poly, y, t, next?.[2] > 0 && t > next[0] - 0.35)
       if (floor) banks.push(q)
@@ -193,7 +198,7 @@ export function terrain(roads, at, flights, speed, half, alternate) {
         return q
   }
   function touches(x, z, y) {
-    return bin(x, z)?.walls.some((o) => {
+    const hitWall = bin(x, z)?.walls.some((o) => {
       const dx = Math.abs(x - o.x) / o.w,
         dz = Math.abs(z - o.z) / o.d
       return (
@@ -204,6 +209,31 @@ export function terrain(roads, at, flights, speed, half, alternate) {
         (!o.clipped || dx + dz <= 0.74)
       )
     })
+    if (hitWall) return true
+    // Continuous outer perimeter seal in concave sections so players can never
+    // slip through any gap between scenic obstacles into the outer void.
+    const t = (x + z) / speed
+    if (t > 0.2 && t < 207 && flat(t)) {
+      const p = at(t)
+      if (Math.abs(y - p.y) < 0.5) {
+        if (t >= 16.8 && t <= 26.2) {
+          const inEntrance = x > 122.7 && x < 127.3 && z <= 42
+          const inExit = z > 88.5 && z < 93.8 && x >= 170.5
+          if (
+            !inEntrance &&
+            !inExit &&
+            (x <= 112.4 || x >= 171.6 || z <= 41.4 || z >= 93.6)
+          )
+            return true
+        } else {
+          const a = delta(p),
+            b = delta(alternate(t))
+          const d = x - z
+          if (d < Math.min(a, b) - 5.2 || d > Math.max(a, b) + 5.2) return true
+        }
+      }
+    }
+    return false
   }
   return { banks, slabs, support, touches, furniture }
 }

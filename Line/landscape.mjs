@@ -153,16 +153,40 @@ export function landscape(scene, map, acts) {
       1,
     ),
   )
+  const islandUniforms = { uTime: { value: 0 } }
   island.material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = islandUniforms.uTime
     shader.vertexShader =
-      'attribute float field; varying vec3 groundUV;\n' +
+      'uniform float uTime; attribute float field; varying vec3 groundUV; varying float vWave;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+    float sec = (position.x - position.z) * 0.1;
+    // Diverse road emergence tailored to act mood:
+    // - Indoor halls (restaurant 15..27, theatre 61..86 & 188..210, apartment 86..100) exist solidly by default!
+    // - Sky/cliff convex bridges (field < 0.5) unroll & grow forward in camera view [uTime+0.75 .. uTime+2.85]!
+    // - Outdoor parks/glaciers/collapsing lab ripple & assemble dynamically ahead!
+    bool indoorStatic = field > 0.5 && ((sec > 15.5 && sec < 26.6) || (sec > 61.0 && sec < 100.0) || sec > 188.5);
+    float lead = field < 0.5 ? 0.72 : 1.05;
+    float span = field < 0.5 ? 2.05 : 2.35;
+    float u = indoorStatic ? 0.0 : clamp((sec - (uTime + lead)) / span, 0.0, 1.0);
+    float drop = u * u * (3.0 - 2.0 * u);
+    if (field < 0.5) {
+      // Ribbon-unroll & lateral growth for convex bridges/sky-roads!
+      float curl = u * u * 3.2;
+      transformed.y += sin(u * 3.14159265) * (1.0 - u) * 0.75 - drop * 7.5;
+      transformed.x -= curl * 0.8;
+      transformed.z += curl * 0.8;
+    } else if (!indoorStatic) {
+      // Tectonic wave assembly for outdoor grass, glacier ice & unstable polar lab!
+      float quake = (sec > 165.0 && sec < 188.5) ? sin(u * 9.42) * (1.0 - u) * 0.48 : sin(u * 3.14159265) * (1.0 - u) * 0.32;
+      transformed.y += quake - drop * 3.4;
+    }
+    vWave = indoorStatic ? 0.0 : sin(u * 3.14159265);
     groundUV=vec3((position.x+position.z)*.70710678,(position.x-position.z)*.70710678,field);`,
       )
     shader.fragmentShader =
-      'varying vec3 groundUV;\n' +
+      'uniform float uTime; varying vec3 groundUV; varying float vWave;\n' +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -184,40 +208,32 @@ export function landscape(scene, map, acts) {
         if(sec>62.85&&sec<85.)light*=.94+.06*cos(p.x*.91);
       }
       diffuseColor.rgb*=light;
-    }`,
+    }
+    diffuseColor.rgb += vec3(0.11, 0.09, 0.06) * vWave;`,
       )
   }
   island.receiveShadow = true
   scene.add(island)
+  return islandUniforms
 }
 
-// Symmetric filter keeps the camera on the beat. An exponential spring
-// follows player deviations independently of the rendering frame rate.
+// Symmetric Gaussian filter moves the camera along a fixed, smooth rail
+// derived purely from the chart trajectory — completely independent of player
+// line deviations, eliminating all lateral/vertical camera jitter.
 export function tracking(map) {
-  const anchor = new T.Vector3(),
-    offset = new T.Vector3()
-  let last = -1
-  return (t, r, menu) => {
-    const p = map.at(t),
-      dt = t - last
-    last = t
+  const anchor = new T.Vector3()
+  return (t) => {
     let total = 0
     anchor.set(0, 0, 0)
-    for (let k = -12; k <= 12; k++) {
-      const w = Math.exp((-k * k) / 45),
+    for (let k = -14; k <= 14; k++) {
+      const w = Math.exp((-k * k) / 60),
         v = map.at(Math.max(0, t + k * 0.055))
       anchor.x += w * v.x
       anchor.y += w * v.y
       anchor.z -= w * v.z
       total += w
     }
-    anchor.divideScalar(total)
-    const actual = menu
-      ? new T.Vector3()
-      : new T.Vector3(r.x - p.x, r.y - p.y, p.z - r.z)
-    if (r.dead) actual.y = 0
-    offset.lerp(actual, dt <= 0 || dt > 0.35 ? 1 : 1 - Math.exp(-dt * 8))
-    return anchor.add(offset)
+    return anchor.divideScalar(total)
   }
 }
 
@@ -225,22 +241,45 @@ export function cameraFrame(cam, follow, map, t, r, menu) {
   const ramp = (a, b) => T.MathUtils.smoothstep(t, a, b),
     pulse = (a, b) => Math.sin(Math.PI * ramp(a, b)),
     { sin, cos, PI } = Math
+  // Expressive act-driven zoom & azimuth choreography along the fixed jitter-free rail:
+  // cozy intimate framing indoors, sweeping vistas in sky/stars/Arctic, tense dynamic
+  // angles during the theatre chase & polar lab duel!
   let zoom =
-    (1 +
-      0.43 * pulse(39, 47) +
-      0.52 * pulse(122, 132) +
-      0.22 * ramp(201, 205) +
-      0.42 * pulse(162, 166)) *
+    (1 -
+      0.08 * pulse(17.5, 26) +
+      0.16 * pulse(29, 38) +
+      0.44 * pulse(39, 50) +
+      0.12 * pulse(63, 83) -
+      0.07 * pulse(89, 99) +
+      0.28 * pulse(108.5, 121.5) +
+      0.5 * pulse(122.5, 136) +
+      0.42 * pulse(162, 166) +
+      0.1 * pulse(169, 184) +
+      0.22 * ramp(201, 205)) *
     Math.max(1, 0.8 / cam.aspect)
   let swing =
-    0.42 * pulse(108.4, 111.4) -
-    0.38 * pulse(146.25, 148) +
+    0.12 * pulse(18, 25.5) -
+    0.16 * pulse(30, 37.5) +
+    0.2 * sin(ramp(39, 50.5) * PI * 2) * pulse(39, 50.5) -
+    0.18 * pulse(63.5, 71) +
+    0.22 * pulse(73, 83) +
+    0.42 * pulse(108.4, 112.5) +
+    0.16 * pulse(124, 138) -
+    0.38 * pulse(146.25, 148.2) +
+    0.22 * pulse(168, 177) -
+    0.18 * pulse(178, 185.5) +
     0.35 * ramp(201.3, 207)
+  let lift =
+    21 -
+    7.5 * Math.abs(swing) +
+    2.4 * pulse(39, 50) +
+    2.8 * pulse(123, 138) -
+    1.4 * pulse(89, 99)
   const anchor = follow(t, r, menu)
   let a = PI / 4 + swing
   cam.position.set(
     anchor.x - 20 * cos(a) * zoom,
-    anchor.y + (21 - 8 * Math.abs(swing)) * zoom,
+    anchor.y + lift * zoom,
     anchor.z + 20 * sin(a) * zoom,
   )
   const focus = anchor

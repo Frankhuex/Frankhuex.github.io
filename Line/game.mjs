@@ -190,7 +190,7 @@ function render() {
   $('caption').textContent =
     state === 'running' && origin - ctx.currentTime > 0.09
       ? '准备 · ' + Math.ceil(origin - ctx.currentTime)
-      : caption
+      : ''
 }
 function frame() {
   if (state === 'running') {
