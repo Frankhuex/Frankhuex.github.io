@@ -123,6 +123,13 @@ const musicItems = [
 
 const onlineProjects = [
     {
+        title: "无只因生还",
+        description: "沿着旋律，从杏城街头一路追到北极",
+        href: "./Line/",
+        tag: "音乐游戏",
+        action: "进入",
+    },
+    {
         title: "Orbit Road",
         description: "把 Rotaeno 游玩轨迹转化为三维星际赛道",
         href: "./OrbitRoad/",
@@ -551,8 +558,8 @@ const archiveItems = [
 ];
 
 const featuredProjects = [
-    { ...onlineProjects[0], image: "./OrbitRoad/cover.jpg", imageAlt: "飞船沿星环下的玻璃轨道航行" },
-    { ...onlineProjects[1], image: "./Images/riichi-trainer-preview.svg", imageAlt: "雀理麻将牌效练习", tag: "麻将练习" },
+    { ...onlineProjects[0], image: "./Line/cover.jpg", imageAlt: "杏城面包店与春日草地间的折线路径" },
+    { ...onlineProjects[1], image: "./OrbitRoad/cover.jpg", imageAlt: "飞船沿星环下的玻璃轨道航行" },
 ];
 
 const targetMap = {
