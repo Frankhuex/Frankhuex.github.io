@@ -190,6 +190,23 @@ function tap(event) {
 function active(){
   return !$('settings').open && (state==='running'||state==='ready')
 }
+// iOS 27 reworked pointer-event suppression (Safari 27 release notes:
+// preventDefault() on pointerdown now suppresses compat mouse events per
+// pointerId; Safari 27.3 also fixed duplicated pointerdown streams). Around a
+// finger lift a synthesized mousedown or duplicate pointerdown can still reach
+// these handlers, so drop presses that echo a recent touch lift: mouse events
+// stamped within 250 ms of — or before — the last lift, and a re-press of the
+// same pointer within 120 ms of its lift.
+const lifts=new Map()
+let lastTouchLift=-1e9
+document.addEventListener('pointerup',e=>{
+  if(e.pointerType!=='mouse'){
+    lastTouchLift=e.timeStamp
+    lifts.set(e.pointerId,e.timeStamp)
+    if(lifts.size>8)lifts.delete(lifts.keys().next().value)
+  }
+},true)
+document.addEventListener('touchend',e=>{lastTouchLift=e.timeStamp},true)
 function press(e){
   e.preventDefault()
   if(state==='ready')resume()
@@ -197,10 +214,12 @@ function press(e){
 }
 // Mouse chords produce mousedown for each button but only one pointerdown.
 document.addEventListener('mousedown',e=>{
-  if(active() && (e.button===0||e.button===2))press(e)
+  if(active() && (e.button===0||e.button===2) && e.timeStamp-lastTouchLift>250)press(e)
 },true)
 document.addEventListener('pointerdown',e=>{
   if(active() && e.pointerType!=='mouse'){
+    const lift=lifts.get(e.pointerId)
+    if(lift!==undefined && e.timeStamp-lift<120)return
     e.preventDefault()
     press(e)
   }
