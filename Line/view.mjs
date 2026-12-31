@@ -1,6 +1,6 @@
 import { stars } from './furnishing.mjs'
 import { furnish } from './interior.mjs'
-import { environments } from './world.mjs'
+import { environments } from './world.mjs?v=1231b'
 import { story } from './story.mjs'
 import { landscape, tracking, cameraFrame } from './landscape.mjs'
 import * as T from '../OrbitRoad/three.module.min.js'
@@ -252,26 +252,39 @@ export function view(map) {
       dy = best.y + obstacleTop(best) + 0.08
       dz = -best.z
     } else {
-      // Flanking scenic plinth beside convex path (far side from camera, never blocks road)
-      const side = 3.2
+      // Grounded scenic tower/plinth beside convex path (at 20%, doubles as Xu Qixing's
+      // stargazing rooftop terrace extending down into the city skyline — zero floating!).
+      const isStar20 = pct === 20
+      const side = isStar20 ? 3.8 : 3.2
       const gx = p.x + (p.dir ? -side : 0)
       const gz = p.z + (p.dir ? 0 : side)
-      const plinthH = 1.1
+      const plinthH = isStar20 ? 18.5 : 1.4
+      const topY = p.y + (isStar20 ? 0.35 : 0.95)
       const plinthMat = new T.MeshStandardMaterial({
-        color: pct === 20 ? 0x263b64 : 0x3b7b9c,
+        color: isStar20 ? 0x24385e : 0x3b7b9c,
         flatShading: true,
       })
       const plinth = new T.Mesh(
-        new T.BoxGeometry(2.4, plinthH, 2.4),
+        new T.BoxGeometry(isStar20 ? 4.4 : 2.5, plinthH, isStar20 ? 4.4 : 2.5),
         plinthMat,
       )
-      plinth.position.set(gx, p.y + plinthH / 2 - 0.15, -gz)
+      plinth.position.set(gx, topY - plinthH / 2, -gz)
       plinth.rotation.y = -PI / 4
       plinth.receiveShadow = true
       scene.add(plinth)
-      dx = gx
-      dy = p.y + plinthH - 0.15 + 0.06
-      dz = -gz
+      if (isStar20) {
+        const trim = new T.Mesh(
+          new T.BoxGeometry(4.6, 0.16, 4.6),
+          new T.MeshStandardMaterial({ color: 0xe1a554, flatShading: true }),
+        )
+        trim.position.set(gx, topY - 0.06, -gz)
+        trim.rotation.y = -PI / 4
+        scene.add(trim)
+      }
+      // Offset 20% label cleanly onto the front half of the 4.4x4.4 terrace so Xu Qixing & his telescope stand behind it!
+      dx = gx + (isStar20 ? -0.52 : 0)
+      dy = topY + 0.06
+      dz = -gz + (isStar20 ? 1.02 : 0)
     }
     const cv = document.createElement('canvas')
     cv.width = 256
@@ -437,6 +450,7 @@ export function view(map) {
     1.4,
   )
   addSignboard(posUS(25, 188.9, labY + 7.8), '艾昆剧院', '#741e38', '#ffe099', 5.8, 1.55)
+  addSignboard([1035, labY + 12.6, -1038.6], '艾昆交响音乐厅', '#6e1934', '#ffe59e', 7.6, 1.75, 0)
 
   // Dynamic 3D character speech bubble pool (replaces bottom subtitles).
   const bubbleCache = new Map()
@@ -780,86 +794,277 @@ function stage({ t, i, x, y, z, flying, box, beam, bubble, map, idx, pulse, ramp
         n % 3 ? white : ink,
       )
   }
-  function chopper(X, Y, Z) {
-    const damage = ramp(143, 149)
-    for (let s of [-1, 1]) {
-      box(X + 0.16, Y + 0.27, Z + s * 1.86, 1.7, 1.38, 0.17, 0x295270)
-      box(X + 0.12, Y - 1.65, Z + s * 1.21, 3, 0.18, 0.18, ink)
+  // Authored, strictly time-parameterized 3D helicopter expedition flight spline
+  // from Villa Helipad (106.5s) across the Cloud Sea & Aurora Glaciers to Arctic Landing (149.4s).
+  // Purely a function of time `t` over fixed world waypoints — NEVER follows player `r`!
+  const [padX,padY,padZ] = at(106,-10)
+  const parked = [padX,padY+2.01,padZ]
+  const landed = [789.74,height(150)+1.87,-710.26]
+  const CHOPPER_WAYPOINTS = [
+    [100.0, ...parked],
+    [106.45, ...parked],
+    [108.3, 554.2, 4.2, -527.2],
+    [110.6, 563.5, 8.2, -547.5],
+    [113.5, 574.5, 8.8, -568.5],
+    [116.5, 602.5, 8.1, -572.5],
+    [119.5, 622.5, 7.6, -586.8],
+    [122.5, 634.5, 8.6, -609.2],
+    [126.0, 648.8, 9.8, -629.2],
+    [130.0, 668.8, 10.4, -646.8],
+    [134.0, 698.8, 9.0, -651.0],
+    [138.0, 712.5, 7.8, -679.5],
+    [141.5, 729.0, 6.8, -698.8],
+    [144.6, 756.5, -0.4, -697.8],
+    [147.3, 779.8, -10.8, -703.2],
+    [149.45, ...landed],
+    [160.0, ...landed],
+  ]
+  function chopperSplinePos(time) {
+    const pts = CHOPPER_WAYPOINTS
+    if (time <= pts[1][0]) return pts[1].slice(1)
+    if (time >= pts[pts.length - 2][0]) return pts[pts.length - 2].slice(1)
+    let i = 1
+    while (i < pts.length - 2 && pts[i + 1][0] < time) i++
+    const p0 = pts[Math.max(0, i - 1)],
+      p1 = pts[i],
+      p2 = pts[i + 1],
+      p3 = pts[Math.min(pts.length - 1, i + 2)]
+    const f = (time - p1[0]) / Math.max(1e-4, p2[0] - p1[0])
+    const u = i===1 ? f*f*(2-f) : i===pts.length-3 ? f+f*f*(1-f) : f
+    const u2 = u * u,
+      u3 = u2 * u
+    const out = [0, 0, 0]
+    for (let c = 0; c < 3; c++) {
+      const v0 = p0[c + 1],
+        v1 = p1[c + 1],
+        v2 = p2[c + 1],
+        v3 = p3[c + 1]
+      out[c] =
+        0.5 *
+        (2 * v1 +
+          (-v0 + v2) * u +
+          (2 * v0 - 5 * v1 + 4 * v2 - v3) * u2 +
+          (-v0 + 3 * v1 - 3 * v2 + v3) * u3)
     }
-    if (damage > 0)
-      for (let k = 0; k < 12; k++) {
-        const u = (t + k / 12) % 1
-        box(
-          X + 2 + u * 3,
-          Y + u * 7,
-          Z + sin(k * 7) * u,
-          1.5 * u,
-          1.8 * u,
-          2 * u,
-          0x586277,
-          1,
-        )
-      }
+    return out
+  }
+  function chopperPose(time) {
+    const p = chopperSplinePos(time)
+    const pPrev = chopperSplinePos(time - 0.12)
+    const pNext = chopperSplinePos(time + 0.12)
+    const vx = (pNext[0] - pPrev[0]) / 0.24,
+      vy = (pNext[1] - pPrev[1]) / 0.24,
+      vz = (pNext[2] - pPrev[2]) / 0.24
+    const spd = Math.hypot(vx, vz)
+    const airborne = time > 106.45 && time < 149.45
+    const defaultYaw = time < 120 ? 2.32 : 2.38
+    const heading=Math.atan2(vx,vz)-defaultYaw
+    const yaw=defaultYaw+Math.atan2(sin(heading),cos(heading))*ramp(106.45,107.2)*(1-ramp(148.7,149.45))
+    // Compute banking roll from turn rate + polar storm turbulence near 142..149s
+    const pAhead = chopperSplinePos(time + 0.45)
+    const yawAhead =
+      Math.hypot(pAhead[0] - p[0], pAhead[2] - p[2]) > 0.2
+        ? Math.atan2(pAhead[0] - p[0], pAhead[2] - p[2])
+        : yaw
+    let dYaw = yawAhead - yaw
+    while (dYaw > PI) dYaw -= 2 * PI
+    while (dYaw < -PI) dYaw += 2 * PI
+    const flare = pulse(147.4, 149.45)
+    const storm = pulse(141.5, 149.0) * sin(time * 7.2) * 0.16
+    const pitch = airborne
+      ? Math.min(0.22, Math.max(-0.2, -spd * 0.01 + vy * 0.018 + flare * 0.24))
+      : 0
+    const roll = airborne
+      ? Math.max(-0.42, Math.min(0.42, -dYaw * 0.85 + storm))
+      : 0
+    return { x: p[0], y: p[1], z: p[2], yaw, pitch, roll, airborne }
+  }
 
-    box(X, Y, Z, 6, 3.6, 4, 0xe78b37, 1)
-    box(X - 1.7, Y + 0.4, Z + 0.45, 3.5, 2.8, 3.7, ink, 1)
-    box(X + 4, Y, Z, 6, 0.6, 0.6, gold, 0, 0.17)
-    box(X + 7, Y + 1, Z, 0.7, 2, 0.3, red)
-    box(X, Y + 2, Z, 0.35, 2, 0.35, ink)
-    for (let s of [-1, 1]) {
-      box(X, Y - 2, Z + s, 5, 0.2, 0.2, ink)
-      box(X, Y - 1.5, Z + s, 0.22, 1.2, 0.22, ink)
+  function chopper(pose) {
+    const { x: X, y: Y, z: Z, yaw, pitch, roll, airborne } = pose
+    const damage = ramp(141.8, 149.2)
+    const fx = sin(yaw),
+      fz = cos(yaw),
+      rx = cos(yaw),
+      rz = -sin(yaw)
+    const part = (right, up, fwd, w, h, d, col, k = 0, rOff = 0, yOff = 0, pOff = 0) => {
+      const cy = up - fwd * pitch + right * roll * 0.5
       box(
-        X,
-        Y + 2.8,
-        Z,
-        14,
-        0.15,
-        0.45,
-        ink,
-        0,
-        0,
-        (t - 148) * 17 * (1 - damage) + (s * PI) / 4,
+        X + rx * right + fx * fwd,
+        Y + cy,
+        Z + rz * right + fz * fwd,
+        w,
+        h,
+        d,
+        col,
+        k,
+        roll + rOff,
+        yaw + yOff,
+        pitch + pOff,
       )
     }
+
+    // 1. Twin Tubular Landing Skids & 4 Cross-Struts
+    for (const s of [-1, 1]) {
+      part(s * 1.28, -1.78, 0.15, 0.18, 0.18, 5.2, ink)
+      part(s * 1.28, -1.62, 2.75, 0.18, 0.42, 0.55, ink, 0, 0, -0.55)
+      for (const fzOff of [-1.1, 1.2])
+        part(s * 1.12, -1.22, fzOff, 0.18, 1.08, 0.18, ink, 0, -s * 0.24)
+    }
+
+    // 2. Sculpted Rescue Fuselage, Navy Belly, White Chevron Stripe & Sliding Cabin Doors
+    part(0, -0.55, 0.1, 3.65, 1.05, 5.8, 0x1b3550)
+    part(0, 0.22, -0.1, 3.85, 2.15, 5.4, 0xe78b37)
+    part(0, 0.18, -0.1, 3.94, 0.34, 5.2, white)
+    // Aerodynamic tapered nose cone & wraparound tinted cockpit glass
+    part(0, -0.35, 3.15, 3.1, 1.25, 1.65, 0xe78b37)
+    part(0, 0.52, 2.63, 3.45, 1.45, .18, 0x264b68)
+    part(0, 1.28, 2.78, 3.5, .17, 1.52, 0xe78b37)
+    for(const side of [-1,1]){
+      part(side*1.62,.55,3.28,.14,1.44,.15,ink)
+      part(side*1.61,.55,2.93,.11,1.32,.57,0x7fd2ea)
+      part(side*1.99,-.12,-1.8,.06,.95,.28,white)
+      part(side*1.99,-.12,-1.8,.07,.28,.95,white)
+    }
+    part(0, 0.52, 2.4, 0.16, 1.6, 2.3, ink) // central windshield frame mullion
+    // Qixing & Qianxia visible inside the illuminated cockpit!
+    if (t > 105.6 && t < 150.2) {
+      part(-0.72, 0.35, 3.02, 0.72, 0.85, 0.72, 0x21425d)
+      part(-0.72, 0.92, 3.02, 0.54, 0.56, 0.54, 0xffc398, 1)
+      part(0.72, 0.32, 3.02, 0.68, 0.82, 0.68, white)
+      part(0.72, 0.88, 3.02, 0.52, 0.54, 0.52, 0xffc398, 1)
+    }
+    // Side cabin windows & rescue cross emblem
+    for (const s of [-1, 1]) {
+      part(s * 1.95, 0.45, -0.15, 0.08, 1.05, 2.2, 0x264b68)
+      // Port (red) & Starboard (green) aviation navigation strobes!
+      const strobe = Math.floor(t * 5) % 2 === 0
+      part(s * 2.02, -0.35, 0.4, 0.22, 0.22, 0.32, s < 0 ? (strobe ? 0xff2e44 : 0x66111b) : (strobe ? 0x39ff88 : 0x11552c), 4)
+    }
+    // Forward night/polar rescue searchlight under the nose!
+    part(0, -1.02, 3.55, 0.58, 0.42, 0.48, ink)
+    part(0, -1.04, 3.78, 0.44, 0.32, 0.14, 0xfff6c4, 4)
+
+    // 3. Roof Turbine Cowling, Twin Exhaust Stacks & Tail Boom + Tail Rotor
+    part(0, 1.58, -0.35, 2.35, 0.92, 3.4, 0xd47628)
+    for (const s of [-0.65, 0.65])
+      part(s, 1.62, -2.15, 0.48, 0.48, 0.65, ink)
+    part(0, 0.48, -4.65, 0.86, 0.92, 5.6, 0xe78b37)
+    part(0, 0.52, -4.65, 0.92, 0.22, 5.4, gold)
+    part(0, 0.65, -6.5, 2.8, 0.14, 0.72, 0x1b3550) // horizontal stabilizer
+    part(0, 1.45, -7.25, 0.24, 2.15, 1.15, red) // swept vertical tail fin
+    if (Math.floor(t * 6 + 1) % 2 === 0)
+      part(0, 2.62, -7.45, 0.28, 0.28, 0.28, 0xff3b4e, 4) // tail anti-collision beacon!
+    // Spinning 2-blade tail rotor on port side of tail fin
+    // Integrate the angular speed so spool-up, icing and braking are continuous.
+    const integral=(a,b)=>{
+      const u=Math.min(1,Math.max(0,(t-a)/(b-a)))
+      return (b-a)*u*u*u*(1-.5*u)+Math.max(0,t-b)
+    }
+    const rotorAngle=21*(integral(100.5,106.45)-.42*integral(141.8,149.2)-.58*integral(149.45,152.5))
+    const tailSpin=rotorAngle*1.58
+    part(-0.26, 1.55, -7.35, 0.12, 2.1, 0.22, ink, 0, 0, 0, tailSpin)
+
+    // 4. Main Rotor Mast & 4-Blade Spinning Rotor Assembly
+    part(0, 2.25, -0.1, 0.42, 0.95, 0.42, ink)
+    part(0, 2.75, -0.1, 0.82, 0.28, 0.82, gold, 1)
+    for (let b = 0; b < 2; b++) {
+      box(
+        X - fx * 0.1,
+        Y + 2.82,
+        Z - fz * 0.1,
+        14.6,
+        0.12,
+        0.48,
+        ink,
+        0,
+        roll * 0.6,
+        yaw + rotorAngle + (b * PI) / 2,
+        pitch * 0.6,
+      )
+      // High-visibility yellow rotor blade tips
+      for (const tip of [-6.9, 6.9]) {
+        const ba = yaw + rotorAngle + (b * PI) / 2
+        box(
+          X - fx * 0.1 + cos(ba) * tip,
+          Y + 2.83,
+          Z - fz * 0.1 - sin(ba) * tip,
+          0.8,
+          0.14,
+          0.5,
+          gold,
+          0,
+          0,
+          ba,
+        )
+      }
+    }
+
+    // 5. World-Space Engine Smoke Trail during Polar Icing & Descent (t = 141.8..156s)
+    if (damage > 0.02) {
+      for (let k = 0; k < 14; k++) {
+        const age = ((t * 1.35 + k / 14) % 1) * 2.4
+        const trailPos = chopperSplinePos(Math.max(106.5, t - age * (airborne ? 0.65 : 0.05)))
+        const sz = (0.75 + age * 1.25) * damage
+        box(
+          trailPos[0] + sin(k * 3.7 + t * 2) * age * 0.55,
+          trailPos[1] + 1.9 + age * 2.6,
+          trailPos[2] + cos(k * 5.1) * age * 0.55,
+          sz,
+          sz * 0.9,
+          sz,
+          k % 3 === 0 ? 0x3b4354 : 0x626d82,
+          1,
+          t + k,
+        )
+      }
+    }
   }
-  function flower(X, Y, Z, q, rose) {
+  function flower(X, Y, Z, q, rose, yaw = -PI / 4) {
+    const cx = cos(-yaw),
+      sz = sin(-yaw)
     for (let n = 0; n < 32; n++) {
       const a = (n * PI) / 16 + t * 0.34,
         d = (n % 2 ? 7 : 4) * q
       box(
-        X + cos(a) * d * 0.707,
+        X + cos(a) * d * cx,
         Y + sin(a) * d,
-        Z + cos(a) * d * 0.707,
+        Z + cos(a) * d * sz,
         10 * q,
         2.8 * q,
         2 * q,
         rose ? (n % 2 ? red : 0xff8a98) : n % 2 ? 0xabb2cd : 0x65617d,
         1,
         a,
-        -PI / 4,
+        yaw,
       )
     }
-    box(X, Y, Z, 4 * q, 4 * q, 4 * q, gold, 1)
+    box(X, Y, Z, 4 * q, 4 * q, 4 * q, gold, 1, 0, yaw)
   }
   environments({ t, at, box, beam, ramp })
   story({ t, at, box, beam, bubble, ramp, pulse })
-  if (t > 84 && t < 126) {
-    const [A, B, C] = at(106, -10)
-    const chY = B + 2.9 + 23 * ramp(107, 112)
-    chopper(A - 6 * ramp(108, 112), chY, C)
-    if (bubble) {
-      if (t > 103.5 && t < 106.1)
-        bubble([A - 2, chY + 4.4, C], '你会开这玩意儿？！', pulse(103.5, 106.1))
-      if (t > 106.0 && t < 108.3)
-        bubble([A + 1.5, chY + 4.4, C], '说不准！', pulse(106.0, 108.3))
-      if (t > 108.4 && t < 111.5)
-        bubble([A - 3 * ramp(108, 112), chY + 4.6, C], '星空是不会骗人的！', pulse(108.4, 111.5))
+  // Continuous Helicopter Expedition: Parked on Helipad -> Soaring Ahead Across Clouds & Arctic -> Ice Landing!
+  if (t > 92 && t < 166) {
+    const pose = chopperPose(t)
+    chopper(pose)
+    // Powder blown outward by the rotor wash over the landing field.
+    const wash=pulse(148.55,152.3)
+    if(wash>.001)for(let j=0;j<32;j++){
+      const age=(j*.618+t*.84)%1,a=j*2.4+age*.38,r=2+age*7
+      const w=wash*sin(age*PI)
+      box(789.74+r*cos(a),height(150)+.25+age*age*1.7,-710.26+r*sin(a),
+        w*2.4,w*.48,w*.9,0xdaf6ff,1,0,-a)
     }
-  }
-  if (t > 132 && t < 168) {
-    const [A, B, C] = at(150, 12)
-    chopper(A, B + 2.6 + 30 * (1 - ramp(144, 149)), C)
+    if (bubble) {
+      if (t > 100.2 && t < 103.0)
+        bubble([pose.x - 1.8, pose.y + 4.5, pose.z], '你会开这玩意儿？！', pulse(100.2, 103.0))
+      if (t > 102.9 && t < 105.6)
+        bubble([pose.x + 1.4, pose.y + 4.5, pose.z], '说不准！', pulse(102.9, 105.6))
+      if (t > 105.6 && t < 109.6)
+        bubble([pose.x, pose.y + 4.8, pose.z], '星空是不会骗人的！出发去北极！', pulse(105.6, 109.6))
+      if (t > 142.2 && t < 146.2)
+        bubble([pose.x, pose.y + 4.8, pose.z], '引擎结冰冒烟了！准备冰面迫降！', pulse(142.2, 146.2))
+    }
   }
   // Monumental "Gray Efflorescence" (巨大灰色中分绽放): two sweeping, layered
   // silver-gray parted hair wings that dramatically unfurl left & right to reveal
@@ -936,8 +1141,8 @@ function stage({ t, i, x, y, z, flying, box, beam, bubble, map, idx, pulse, ramp
     const open = ramp(162.85, 165.05)
     const fade = ramp(158, 162.2) * (1 - ramp(166.0, 169.5))
     grayPartedBloom(X, Y, Z, open, fade)
-    if (bubble && t > 162.9 && t < 165.9)
-      bubble([X, Y + 14.5, Z], '灰色中分已然绽放！', pulse(162.9, 165.9))
+    if (bubble && t > 161.4 && t < 164.8)
+      bubble([X, Y + 14.5, Z], '灰色中分已然绽放！', pulse(161.4, 164.8))
   }
   if (t > 163.2 && t < 171) {
     for (let n = 0; n < 36; n++) {
@@ -957,9 +1162,9 @@ function stage({ t, i, x, y, z, flying, box, beam, bubble, map, idx, pulse, ramp
     }
   }
   if (t > 186) {
-    let [X, Y, Z] = at(207.2)
-
-    flower(X + 5, Y + 6, Z - 5, ramp(201, 206), true)
+    let [, Y] = at(207.2)
+    // Full-frontal giant crimson rose blooming dead-center behind the perpendicular Symphony Stage!
+    flower(1035.0, Y + 8.0, -1047.2, ramp(199.8, 205.2) * 0.92, true, 0)
   }
   return ''
 }

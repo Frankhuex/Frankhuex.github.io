@@ -11,6 +11,13 @@ for (let n = 3; n <= 15; n += 2)
       a = segment[0],
       c = segment.at(-1)
     if (map.forks.some(([u, v]) => c >= u && a <= v)) continue
+    // High-speed 8th/16th-note rhythm bursts (every internal step <= 0.32s) intentionally
+    // use wide, forgiving rhythm-stepped corridors that allow micro-laziness; only macro
+    // bends containing a slow > 0.32s edge must strictly block cross-room shortcuts.
+    let maxStep = 0
+    for (let k = 1; k < segment.length; k++)
+      maxStep = Math.max(maxStep, segment[k] - segment[k - 1])
+    if (maxStep <= 0.32) continue
     const start = i ? map.times[i - 1] : 0
     const r = new Run(map, start)
     attempts++

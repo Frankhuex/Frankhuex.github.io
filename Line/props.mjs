@@ -113,5 +113,58 @@ export function props({ t, box, beam, at, ramp }) {
         part(bank * 0.9, -0.88, rz + 0.65, 0.12, 1.15, 0.12, 0x6ea35a, 0, -0.22)
       }
     }
+    // Darting golden & vermilion Koi fish swimming gracefully beneath the stream!
+    for (let k = 0; k < 7; k++) {
+      const baseZ = (k - 3) * 4.8 + (k >= 3 ? 2.4 : -2.2)
+      const phase = t * (1.3 + (k % 3) * 0.25) + k * 2.1
+      const kx = Math.sin(phase) * 2.6
+      const kz = baseZ + Math.cos(phase * 0.7) * 1.9
+      const heading = Math.atan2(
+        2.6 * Math.cos(phase),
+        -1.9 * 0.7 * Math.sin(phase * 0.7),
+      )
+      const koiCol = k % 2 ? 0xf26430 : 0xffbe3d
+      part(kx, -1.5, kz, 0.22, 0.1, 0.62, koiCol, 1, heading)
+      part(
+        kx - Math.sin(heading) * 0.36,
+        -1.5,
+        kz - Math.cos(heading) * 0.36,
+        0.18 + Math.sin(t * 14 + k) * 0.06,
+        0.08,
+        0.26,
+        0xfff2d6,
+        1,
+        heading + Math.sin(t * 14 + k) * 0.35,
+      )
+    }
+    // Scenic Waterside Timber Gazebo (水榭凉亭) on the solid south-east green riverbank & Weeping Willows!
+    const gz = 12.8,
+      gx = 7.4
+    part(gx, -0.05, gz, 4.4, 0.28, 4.4, masonry)
+    part(gx - 1.3, -0.55, gz, 2.0, 0.2, 3.4, oak) // cantilevered deck overhanging water
+    for (const px of [-1.7, 1.7])
+      for (const pz of [-1.7, 1.7])
+        part(gx + px, 1.45, gz + pz, 0.22, 2.8, 0.22, oak)
+    part(gx, 3.15, gz, 5.2, 0.95, 5.2, 0x375d63, 2, Math.PI / 4)
+    part(gx, 3.85, gz, 2.5, 0.85, 2.5, 0x375d63, 2, Math.PI / 4)
+    part(gx, 4.4, gz, 0.28, 0.45, 0.28, brass, 1)
+    // Weeping willow arching over the south riverbank (clear of the north Gym facade!)
+    for (const [wx, wz] of [
+      [-6.5, 9.5],
+      [6.8, -19.5],
+    ]) {
+      part(wx, 1.3, wz, 0.52, 2.8, 0.52, oak, 0, 0.15)
+      part(wx + (wx < 0 ? 0.5 : -0.5), 3.1, wz, 3.4, 2.1, 3.4, 0x67a855, 1)
+      for (let v = -1; v <= 1; v++)
+        part(
+          wx + (wx < 0 ? 1.3 : -1.3),
+          1.6 + Math.sin(t * 2 + v) * 0.08,
+          wz + v * 0.85,
+          0.14,
+          2.2,
+          0.14,
+          0x84c468,
+        )
+    }
   }
 }

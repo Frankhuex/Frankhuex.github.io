@@ -166,7 +166,7 @@ export function landscape(scene, map, acts) {
     // - Indoor halls (restaurant 15..27, theatre 61..86 & 188..210, apartment 86..100) exist solidly by default!
     // - Sky/cliff convex bridges (field < 0.5) unroll & grow forward in camera view [uTime+0.75 .. uTime+2.85]!
     // - Outdoor parks/glaciers/collapsing lab ripple & assemble dynamically ahead!
-    bool indoorStatic = field > 0.5 && ((sec > 15.5 && sec < 26.6) || (sec > 61.0 && sec < 100.0) || sec > 188.5);
+    bool indoorStatic = field > 0.5 && (sec < 5.6 || (sec > 15.5 && sec < 26.6) || (sec > 61.0 && sec < 100.0) || sec > 188.5);
     float lead = field < 0.5 ? 0.72 : 1.05;
     float span = field < 0.5 ? 2.05 : 2.35;
     float u = indoorStatic ? 0.0 : clamp((sec - (uTime + lead)) / span, 0.0, 1.0);
@@ -208,6 +208,16 @@ export function landscape(scene, map, acts) {
         if(sec>62.85&&sec<85.)light*=.94+.06*cos(p.x*.91);
       }
       diffuseColor.rgb*=light;
+    }
+    // Royal crimson symphony carpet runner along the final x = 1035 central aisle (wx = (p.x+p.y)*0.7071, wz = (p.x-p.y)*0.7071)
+    float wx = (groundUV.x + groundUV.y) * 0.70710678;
+    float wz = (groundUV.x - groundUV.y) * 0.70710678;
+    if (wz < -978.2 && abs(wx - 1035.0) < 1.62) {
+      float trim = smoothstep(1.36, 1.46, abs(wx - 1035.0));
+      float weave = 0.96 + 0.04 * sin(wz * 8.0) * cos((wx - 1035.0) * 10.0);
+      vec3 crimson = vec3(0.66, 0.105, 0.21) * weave;
+      vec3 goldTrim = vec3(0.92, 0.72, 0.36);
+      diffuseColor.rgb = mix(crimson, goldTrim, trim);
     }
     diffuseColor.rgb += vec3(0.11, 0.09, 0.06) * vWave;`,
       )
@@ -257,6 +267,10 @@ export function cameraFrame(cam, follow, map, t, r, menu) {
       0.1 * pulse(169, 184) +
       0.22 * ramp(201, 205)) *
     Math.max(1, 0.8 / cam.aspect)
+  // Give the aircraft headroom along the whole expedition, including
+  // the transition out of the cloud sea and the final flare.
+  const flightView = ramp(103,109)*(1-ramp(148,153))
+  zoom += flightView * .28 * Math.max(1,1/cam.aspect)
   let swing =
     0.12 * pulse(18, 25.5) -
     0.16 * pulse(30, 37.5) +
@@ -268,13 +282,14 @@ export function cameraFrame(cam, follow, map, t, r, menu) {
     0.38 * pulse(146.25, 148.2) +
     0.22 * pulse(168, 177) -
     0.18 * pulse(178, 185.5) +
-    0.35 * ramp(201.3, 207)
+    0.72 * ramp(200.5, 204.2)
   let lift =
     21 -
-    7.5 * Math.abs(swing) +
+    6.2 * Math.abs(swing) +
     2.4 * pulse(39, 50) +
     2.8 * pulse(123, 138) -
-    1.4 * pulse(89, 99)
+    1.4 * pulse(89, 99) -
+    3.4 * ramp(200.8, 204.4)
   const anchor = follow(t, r, menu)
   let a = PI / 4 + swing
   cam.position.set(
@@ -282,22 +297,26 @@ export function cameraFrame(cam, follow, map, t, r, menu) {
     anchor.y + lift * zoom,
     anchor.z + 20 * sin(a) * zoom,
   )
+  const aisleLook = ramp(200.8, 204.4)
   const focus = anchor
     .clone()
-    .add(new T.Vector3(3.4 * cos(a), 0, -3.4 * sin(a)))
+    .add(new T.Vector3(3.4 * cos(a), 1.8 * aisleLook, -3.4 * sin(a) - 3.8 * aisleLook))
+  focus.y += flightView * 2.35
+  focus.x += flightView * 1.25
+  focus.z -= flightView * 1.25
   if (t > 201.28) {
     let end = map.at(207.2),
-      f = ramp(205.6, 207.18),
-      angle = -0.78 + 0.13 * (t - 207)
+      f = ramp(205.2, 207.18),
+      angle = -0.1 + 0.07 * (t - 207)
     cam.position.lerp(
       new T.Vector3(
-        end.x + sin(angle) * 15 * Math.max(1, 0.73 / cam.aspect),
-        end.y + 6.4,
-        -end.z + cos(angle) * 15 * Math.max(1, 0.73 / cam.aspect),
+        end.x + sin(angle) * 16.5 * Math.max(1, 0.73 / cam.aspect),
+        end.y + 6.8,
+        -end.z + cos(angle) * 16.5 * Math.max(1, 0.73 / cam.aspect),
       ),
       f,
     )
-    focus.lerp(new T.Vector3(end.x, end.y + 1.75, -end.z), f)
+    focus.lerp(new T.Vector3(end.x, end.y + 2.5, -end.z - 2.4), f)
   }
   cam.lookAt(focus)
 }

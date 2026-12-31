@@ -134,20 +134,79 @@ export function environments({ t, at, box, beam, ramp }) {
       )
   }
 
-  // Stretch black limousine (Ch 1 & Ch 2: Meichuan Beidai's signature luxury limo!)
+  // Stretch black limousine (Ch 1 & Ch 2: chrome grille, hood ornament, VIP tinted glass & silver rims!)
   function stretchLimo(u, s, y) {
     const e = easeOutCubic(clamp01((t - (s - 4.0)) / 2.0))
     if (e <= 0.02) return
     const drop = (1 - e) * -2.2
-    b(u, s, y + drop + 0.62, 8.2, 0.86, 2.25, 0x171822)
-    b(u, s, y + drop + 1.32, 5.2, 0.68, 2.02, 0x1f2230)
-    b(u, s, y + drop + 1.34, 4.8, 0.48, 2.06, 0x3b536b)
-    b(u, s, y + drop + 0.68, 8.26, 0.1, 2.28, gold)
-    for (const dx of [-2.8, 2.8])
-      for (const dz of [-1.05, 1.05])
-        b(u + dx, s + dz * 0.08, y + drop + 0.36, 0.76, 0.72, 0.32, 0x111218, 1)
-    b(u - 4.12, s, y + drop + 0.66, 0.12, 0.28, 1.6, warmGlow, 4)
-    b(u + 4.12, s, y + drop + 0.66, 0.12, 0.26, 1.6, red, 4)
+    b(u, s, y + drop + 0.62, 8.4, 0.84, 2.28, 0x151620)
+    b(u, s, y + drop + 0.28, 8.55, 0.18, 2.34, 0x262938) // lower bumper skirt
+    b(u, s, y + drop + 1.32, 5.3, 0.68, 2.02, 0x1d202e)
+    // Multi-pane tinted VIP privacy windows + B/C pillars
+    for (const wx of [-1.8, -0.5, 0.8, 1.95])
+      b(u + wx, s, y + drop + 1.34, 1.05, 0.48, 2.07, 0x456380)
+    b(u, s, y + drop + 0.7, 8.46, 0.09, 2.31, gold)
+    // Chrome Rolls-style vertical radiator grille & golden Meichuan hood emblem!
+    b(u - 4.22, s, y + drop + 0.62, 0.12, 0.56, 0.92, 0xd8e2ec)
+    b(u - 4.12, s, y + drop + 1.08, 0.14, 0.22, 0.14, gold, 1)
+    for (const dx of [-2.85, 2.85])
+      for (const dz of [-1.06, 1.06]) {
+        b(u + dx, s + dz * 0.08, y + drop + 0.38, 0.82, 0.78, 0.34, 0x111218, 1)
+        b(u + dx, s + dz * 0.09, y + drop + 0.38, 0.44, 0.42, 0.36, 0xd0dae5, 1)
+      }
+    b(u - 4.21, s - 0.06, y + drop + 0.66, 0.12, 0.24, 0.45, warmGlow, 4)
+    b(u - 4.21, s + 0.06, y + drop + 0.66, 0.12, 0.24, 0.45, warmGlow, 4)
+    b(u + 4.22, s, y + drop + 0.68, 0.12, 0.24, 1.75, red, 4)
+  }
+
+  // Sculpted Concert Steinway Grand Piano in (u, s) diagonal coordinates:
+  // Multi-curve harpsichord tail, golden cast-iron soundboard harp, copper strings,
+  // 88-key two-tier ebony/ivory keyboard, brass prop stick, music rack & 3-pedal lyre!
+  function grandPianoUS(u, s, y) {
+    // 3 turned legs with brass caster ferrules
+    for (const [lu, ls] of [
+      [u - 2.35, s - 0.28],
+      [u + 2.35, s - 0.28],
+      [u - 1.15, s + 0.34],
+    ]) {
+      b(lu, ls, y + 0.82, 0.32, 1.48, 0.32, 0x1a1523)
+      b(lu, ls, y + 0.12, 0.38, 0.18, 0.38, gold)
+    }
+    // Central brass pedal lyre & 3 golden foot pedals
+    b(u, s - 0.24, y + 0.72, 0.68, 1.24, 0.18, 0x1a1523)
+    for (const px of [-0.18, 0, 0.18])
+      b(u + px, s - 0.3, y + 0.14, 0.1, 0.08, 0.38, gold)
+    // Multi-tiered curved grand piano body (wide bass keyboard front + curved treble waist + tapered tail!)
+    b(u, s - 0.14, y + 1.82, 5.6, 0.72, 2.35, 0x1a1523)
+    b(u - 0.65, s + 0.12, y + 1.82, 4.1, 0.72, 2.4, 0x1a1523)
+    b(u - 1.25, s + 0.32, y + 1.84, 2.5, 0.68, 1.9, 0x1f192b, 1)
+    // Interior gilded cast-iron soundboard harp & silver strings!
+    b(u - 0.35, s + 0.04, y + 2.18, 4.6, 0.08, 2.8, gold)
+    for (let st = -4; st <= 4; st++)
+      line(
+        [u + st * 0.48, s - 0.24, y + 2.24],
+        [u - 1.2 + st * 0.22, s + 0.32, y + 2.24],
+        0.05,
+        0xdbe4ef,
+      )
+    // Two-tier 88-key keyboard (ivory naturals + raised black sharps/flats) & music stand with open score
+    b(u, s - 0.34, y + 1.72, 5.2, 0.22, 0.78, 0x15111d)
+    const pitch=4.95/52
+    for(let i=0;i<52;i++){
+      const x=u+(i-25.5)*pitch
+      b(x,s-.36,y+1.86,pitch-.006,.12,.64,ivory)
+      if(i<51 && ![1,4].includes(i%7))
+        b(x+pitch/2,s-.34,y+1.965,.057,.095,.38,0x14121a)
+    }
+    b(u, s - 0.26, y + 2.38, 1.95, 0.58, 0.12, 0x241a2e)
+    for (const pg of [-0.46, 0.46])
+      b(u + pg, s - 0.28, y + 2.4, 0.82, 0.48, 0.08, ivory)
+    // Propped 42° glossy concert lid + brass prop stick!
+    b(u - 0.35, s + 0.06, y + 3.35, 5.4, 0.14, 3.6, 0x231b30, 0, 0, -0.52)
+    line([u + 2.15, s - 0.12, y + 2.18], [u + 1.75, s - 0.08, y + 3.72], 0.09, gold)
+    // Tufted velvet & walnut concert bench
+    b(u, s - 0.66, y + 0.56, 2.5, 0.65, 1.05, wood)
+    b(u, s - 0.66, y + 0.94, 2.62, 0.18, 1.14, claret)
   }
 
   // Portal walls exist solidly as grand architecture (no sudden popping walls!)
@@ -286,6 +345,22 @@ export function environments({ t, at, box, beam, ramp }) {
     house(30, 1.2, 0, 9, 6.2, 7.5, 0xe8b489, slate)
     house(42, 12.2, 0, 9.5, 7.2, 7.5, 0xeba476, slate)
     house(76, 12.2, 0, 10, 6.6, 8, 0xf1cfa0, 0x4b6e78)
+    // Wrought-iron spring park fencing & stone garden lanterns enriching the outer green lawn!
+    for (let s = 1.6; s <= 6.2; s += 1.15) {
+      b(-2.8, s, 0.55, 0.16, 1.1, 0.16, slate)
+      b(-2.8, s, 1.15, 0.24, 0.22, 0.24, gold, 1)
+    }
+    b(-2.8, 3.9, 0.85, 0.1, 0.08, 34, slate)
+    b(-2.8, 3.9, 0.38, 0.1, 0.08, 34, slate)
+    for (const [lu, ls] of [
+      [18.5, 2.2],
+      [25.5, 5.1],
+      [62.0, 10.6],
+    ]) {
+      b(lu, ls, 0.45, 0.58, 0.9, 0.58, stone)
+      b(lu, ls, 1.08, 0.46, 0.44, 0.46, warmGlow, 4)
+      b(lu, ls, 1.44, 0.86, 0.32, 0.86, slate, 2)
+    }
     // European Clocktower Station with arched platform canopy & weathervane
     const stE = easeOutCubic(clamp01((t - 9.8) / 2.5))
     const stDrop = (1 - stE) * -6
@@ -336,13 +411,26 @@ export function environments({ t, at, box, beam, ramp }) {
     b(46.1, 35.2, manor + 1.3, 1.2, 2.2, 2.8, 0x1a131c)
     b(46.3, 35.2, manor + 0.8 + sin(t * 13) * 0.1, 0.7, 1.1, 1.5, 0xff7b29, 2)
     b(46.35, 35.2, manor + 0.7, 0.5, 0.7, 1.0, warmGlow, 1)
-    // Concert grand piano with open lid & bench
-    for (let x of [48, 53]) b(x, 34, manor + 1.38, 0.38, 2.8, 0.55, slate)
-    b(50.5, 34.2, manor + 2.8, 6.8, 0.9, 5, 0x211a2a)
-    b(50.5, 34.3, manor + 4.28, 6.8, 0.2, 5, 0x261b33, 0, 0, -0.52)
-    for (let n = -9; n <= 9; n++)
-      b(50.5 + n * 0.33, 33.79, manor + 3, 0.3, 0.2, 1.1, ivory)
-    b(50.5, 33.32, manor + 0.76, 3, 1.52, 1.45, wood)
+    // Sculpted Concert Steinway Grand Piano with gilded soundboard harp & copper strings!
+    grandPianoUS(50.8, 34.15, manor)
+    // Illuminated Stained-Glass Gothic Lancet Windows & Silver Knight Suits of Armor along the Manor walls!
+    for (const [wu, inward] of [
+      [44.6, 0.65],
+      [80.4, -0.65],
+    ]) {
+      for (const ws of [31.5, 34.2, 36.8]) {
+        b(wu + inward, ws, manor + 4.3, 0.18, 3.4, 1.8, slate)
+        b(wu + inward * 1.15, ws, manor + 3.9, 0.12, 2.3, 1.45, ws === 34.2 ? 0xe84a68 : 0x4f9ee8, 4)
+        b(wu + inward * 1.15, ws, manor + 5.35, 0.14, 0.85, 0.85, warmGlow, 4)
+      }
+    }
+    for (const ks of [31.8, 36.6]) {
+      b(46.2, ks, manor + 0.35, 1.1, 0.7, 1.1, stone)
+      b(46.2, ks, manor + 1.45, 0.72, 1.5, 0.58, 0xbcc8d6)
+      b(46.2, ks, manor + 2.45, 0.52, 0.58, 0.52, 0xd4dfec, 1)
+      b(46.65, ks + 0.05, manor + 1.9, 0.1, 3.1, 0.1, wood) // halberd shaft
+      b(46.65, ks + 0.05, manor + 3.45, 0.12, 0.55, 0.38, 0xd4dfec)
+    }
   }
 
   // ACT 4: Starry Morse Code Skyline (Ferris Wheel + Observatory + Andromeda Star) & Police HQ
@@ -398,6 +486,18 @@ export function environments({ t, at, box, beam, ramp }) {
       0,
       t,
     )
+    // Illuminated city highway river of headlights & taillights down in the night canyon + shooting stars!
+    for (let c = 0; c < 18; c++) {
+      const hs = 39.2 + ((c * 0.72 + t * 0.45) % 12.2)
+      const laneU = c % 2 ? 56.5 : 59.2
+      b(laneU, hs, -22.6, 0.42, 0.22, 0.95, c % 2 ? warmGlow : red, 4)
+    }
+    for (let mIdx = 0; mIdx < 3; mIdx++) {
+      const prog = ((t * 0.42 + mIdx * 0.33) % 1)
+      const mu = 28 + mIdx * 24 + prog * 18
+      const ms = 41 + mIdx * 3.5 + prog * 1.4
+      b(mu, ms, 11.5 - prog * 6.5, 1.4 * (1 - prog * 0.5), 0.14, 0.14, 0xffffff, 4, -0.35)
+    }
   }
 
   // Police HQ Perimeter Walls & Multi-Screen CCTV Monitor Array (Ch 3: Wen Gang checking theatre CCTV!)
@@ -486,6 +586,14 @@ export function environments({ t, at, box, beam, ramp }) {
         b(45 + dx, 102 + ds, manor + 2.4, 0.24, 4.8, 0.24, slate)
     b(45, 102, manor + 5.8, 3.6, 3.4, 3.6, wood, 1)
     b(45, 102, manor + 8.1, 4.2, 1.6, 4.2, slate, 2)
+    // Rotating rooftop air-traffic radar beacon & perimeter helipad floodlight masts
+    b(9.2, 101.2, manor + 1.4, 1.6, 2.8, 1.6, slate)
+    box(...pos(9.2,101.2,manor+3.4),2.6,.95,.35,ivory,0,0,t*1.9)
+    b(9.2,101.2,manor+4.03,.24,.26,.24,sin(t*5)>.4?red:slate,4)
+    for (const fs of [100.5, 105.5]) {
+      b(45.5, fs, manor + 2.2, 0.22, 4.4, 0.22, slate)
+      b(45.2, fs, manor + 4.4, 0.45, 0.38, 0.72, warmGlow, 4)
+    }
     for (const [u, s, w, h, d] of [
       [-10, 102, 14, 28, 18],
       [62, 103, 15, 31, 20],
@@ -526,6 +634,18 @@ export function environments({ t, at, box, beam, ramp }) {
     ]) {
       b(u, s, skyY - 6 + h * 0.35, w, h, w, 0x7baac4, 2)
       b(u, s, skyY - 6 + h * 0.76, w * 0.42, h * 0.35, w * 0.42, 0xf2fbff, 2)
+    }
+    // Celestial golden sky-observatory ruins / starlight colonnades rising above the distant cloud sea!
+    for (const [ru, rs] of [
+      [-3.5, 113.8],
+      [43.5, 119.2],
+    ]) {
+      for (const du of [-2.2, 2.2]) {
+        b(ru + du, rs, skyY + 1.8, 0.85, 5.2, 0.85, ivory)
+        b(ru + du, rs, skyY + 4.5, 1.15, 0.35, 1.15, gold)
+      }
+      b(ru, rs, skyY + 4.85, 5.6, 0.48, 1.05, gold)
+      b(ru, rs, skyY + 2.6, 0.75, 0.75, 0.75, warmGlow, 3, t * 1.5)
     }
   }
 
@@ -594,15 +714,46 @@ export function environments({ t, at, box, beam, ramp }) {
     b(56, 153.5, scY + 1.35, 3.8, 1.25, 2.4, 0xe67e30)
     b(54.8, 153.5, scY + 1.5, 1.4, 0.85, 2.46, 0x89d2e6)
 
-    // Floating tabular icebergs + Dad's Orange Basketball bobbing in the polar sea (Ch 6!)
-    for (const [u, s, w, d] of [
+    // Crawler treads, recessed wheels, warning beacon and rear tow sled.
+    for(const side of [-1,1]){
+      b(56,153.5+side*.195,scY+.45,4.65,.84,.46,slate)
+      for(let j=-2;j<=2;j++)
+        b(56+j*.86,153.5+side*.23,scY+.44,.62,.62,.15,stone,1)
+      line([57.9,153.5+side*.1,scY+.45],[59.5,153.5+side*.12,scY+.29],.09,slate)
+      b(61,153.5+side*.12,scY+.13,3.4,.2,.18,slate)
+    }
+    b(61,153.5,scY+.33,3.2,.22,2,wood)
+    for(const x of [60.3,61.7]){
+      b(x,153.5,scY+.96,1.25,1.1,1.78,0xb57537)
+      b(x,153.5,scY+1.53,.18,.08,1.8,slate)
+    }
+    b(56,153.5,scY+2.13,.46,.35,.46,sin(t*8)>0?warmGlow:red,4)
+    // Floating tabular icebergs + Dad's Orange Basketball + Waddling Emperor Penguins & Polar Route Flags!
+    for (const [idx, [u, s, w, d]] of [
       [18, 145, 10, 12],
       [66, 147, 12, 10],
       [22, 155, 9, 11],
       [68, 158, 11, 12],
-    ]) {
+    ].entries()) {
       b(u, s, -36.2, w, 2.2, d, 0xbfefff, 6)
       b(u + 1.2, s, -34.2, w * 0.45, 2.8, d * 0.45, 0x73bfd6, 2)
+      // Adorable waddling Emperor Penguins watching the smoking helicopter land!
+      for (let p = 0; p < 3; p++) {
+        const pu = u - 1.8 + p * 1.4,
+          ps = s - 0.25 + (p % 2) * 0.3
+        const waddle = sin(t * 6.5 + idx * 2 + p * 1.7) * 0.18
+        b(pu, ps, -34.55, 0.48, 0.92, 0.46, 0x1a202c, 1, waddle)
+        b(pu + 0.06, ps - 0.03, -34.58, 0.34, 0.72, 0.32, 0xffffff, 1, waddle)
+        b(pu, ps, -33.98, 0.38, 0.38, 0.38, 0x1a202c, 1)
+        b(pu + 0.12, ps - 0.05, -33.98, 0.18, 0.12, 0.22, 0xff9429)
+      }
+    }
+    // Polar expedition trail marker flags & stacked supply drums along the snow ridge
+    for (let fs = 124.5; fs <= 140.5; fs += 3.2) {
+      const fy = at(fs)[1]
+      const fu = fs % 6.4 < 3.2 ? 15.5 : 44.5
+      b(fu, fs, fy + 1.1, 0.1, 2.2, 0.1, slate)
+      b(fu + 0.48, fs, fy + 1.95, 0.92, 0.48, 0.06, 0xff6b2b, 0, sin(t * 7 + fs) * 0.08)
     }
     b(55, 149.5, at(149.5)[1] + 0.55 + Math.abs(sin(t * 4.5)) * 0.85, 0.92, 0.92, 0.92, 0xee6c29, 1, t * 3)
   }
@@ -637,21 +788,152 @@ export function environments({ t, at, box, beam, ramp }) {
     }
   }
 
-  // ACT 14: One Month Later — Return to Aikun Grand Opera House & Rose Finale Arch
+  // ACT 14: One Month Later — Aikun Grand Opera House Foyer & Colossal Perpendicular Symphony Hall!
   theatre(189, 25, 199.9, lab + 0.26)
-  if (t > 184) {
+  if (t > 180) {
     const y = at(207)[1]
-    for (const u of [-13, 13]) {
-      b(u, 208.6, y + 5.4, 4.5, 10.8, 1.6, claret)
-      b(u, 208.6, y + 1, 5, 2, 2, wood)
-      b(u, 208.6, y + 10.6, 5, 0.4, 2, gold)
+    // Direct world X/Z builder (yaw = 0 -> strictly perpendicular to the x = 1035, +Z central aisle!)
+    const hallBox = (wx, wy, gz, w, h, d, col, k = 0, roll = 0, yaw = 0) =>
+      box(wx, y + wy, -gz, w, h, d, col, k, roll, yaw)
+
+    // 1. Grand Symphony Hall Floor & Flanking Crimson-and-Gold Carpet Borders (x = 1035, z = 978.6..1038.4)
+    hallBox(1035, -0.15, 1015, 64, 0.26, 74, 0x3c2128)
+    for (const side of [-1, 1]) {
+      hallBox(1035 + side * 1.12, 0.015, 1008.3, 1.05, 0.026, 59.2, 0xa81b36)
+      hallBox(1035 + side * 1.68, 0.02, 1008.3, 0.14, 0.03, 59.2, gold)
+      // Secondary side-aisle carpets between the three seating tiers
+      hallBox(1035 + side * 6.85, 0.012, 1006.2, 1.05, 0.02, 48, 0x7b1b31)
+      hallBox(1035 + side * 12.6, 0.012, 1006.2, 1.05, 0.02, 48, 0x7b1b31)
     }
-    b(0, 209, y + 6.5, 34, 13, 0.6, 0x4b1832)
-    for (const u of [-11, -7.5, 7.5, 11]) {
-      b(u, 206.8, y + 0.4, 1.4, 0.8, 1.4, ivory)
-      b(u, 206.8, y + 1.05, 1.2, 0.8, 1.2, u > 0 ? red : 0xff92a5, 1)
+    // Warm golden aisle step-lights flanking the central red-carpet walkway
+    for (let gz = 983.5; gz <= 1035.5; gz += 4.0) {
+      for (const side of [-1, 1]) {
+        hallBox(1035 + side * 1.82, 0.12, gz, 0.24, 0.22, 0.34, gold)
+        hallBox(1035 + side * 1.82, 0.26, gz, 0.18, 0.12, 0.24, warmGlow, 4)
+      }
     }
-    for (let u = -10; u <= 10; u += 4)
-      b(u, 208.1, y + 0.35, 0.55, 0.35, 0.55, warmGlow, 4)
+
+    // 2. Ceremonial Stage Steps & 60u-Wide Perpendicular Symphony Stage (z = 1038.45..1052.5)
+    hallBox(1035, 0.06, 1038.48, 6.4, 0.12, 0.42, gold)
+    hallBox(1035, 0.18, 1038.74, 5.8, 0.24, 0.42, 0xa81b36)
+    hallBox(1035, 0.04, 1045.6, 60, 0.84, 13.6, wood)
+    hallBox(1035, 0.47, 1045.6, 59.6, 0.06, 13.4, 0x8f5339)
+    hallBox(1035, 0.48, 1038.92, 60.2, 0.12, 0.26, gold)
+    // Crisp rectangular red-carpet runner on stage with gold trim leading to Qixing & Qianxia!
+    hallBox(1035, 0.51, 1041.6, 3.3, 0.025, 5.2, 0xa81b36)
+    for (const side of [-1, 1])
+      hallBox(1035 + side * 1.7, 0.515, 1041.6, 0.12, 0.03, 5.2, gold)
+    // Golden clamshell stage footlights across the perpendicular stage apron
+    for (let wx = 1011; wx <= 1059; wx += 4) {
+      if (Math.abs(wx - 1035) < 2.5) continue
+      hallBox(wx, 0.62, 1039.15, 0.72, 0.28, 0.45, gold)
+      hallBox(wx, 0.68, 1039.05, 0.52, 0.24, 0.28, warmGlow, 4)
+    }
+
+    // 3. Soaring Proscenium Arch, Pleated Crimson Velvet Curtains & Grand Symphony Pipe Organ!
+    for (const side of [-1, 1]) {
+      const px = 1035 + side * 26.5
+      hallBox(px, 8.4, 1039.4, 3.4, 16.8, 2.8, ivory)
+      hallBox(px, 1.1, 1039.4, 4.0, 2.2, 3.3, wood)
+      hallBox(px, 16.6, 1039.4, 4.2, 0.75, 3.4, gold)
+      // Multi-pleated crimson & claret proscenium curtains framing the stage!
+      for (let k = 0; k < 6; k++) {
+        const cx = 1035 + side * (15.2 + k * 1.65)
+        hallBox(cx, 8.0, 1039.8 + (k % 2) * 0.24, 1.45, 15.2, 0.75, k % 2 ? red : claret)
+      }
+      hallBox(1035 + side * 15.0, 5.2, 1039.6, 1.9, 0.36, 1.05, gold)
+    }
+    // Gilded Proscenium Crown Beam spanning 58 units overhead
+    hallBox(1035, 16.4, 1039.4, 57.5, 1.35, 2.6, claret)
+    hallBox(1035, 15.65, 1039.4, 58.2, 0.38, 2.9, gold)
+    hallBox(1035, 17.2, 1039.4, 58.6, 0.42, 3.0, gold)
+
+    // Back Stage Acoustic Shell & Monumental 32-Pipe Golden Cathedral Organ (z = 1050.2)
+    hallBox(1035, 8.5, 1051.8, 62, 17.5, 1.2, 0x3b1528)
+    for (const side of [-1, 1]) {
+      const ox = 1035 + side * 15.5
+      hallBox(ox, 2.6, 1049.8, 14.5, 4.2, 2.2, wood)
+      hallBox(ox, 4.8, 1049.8, 15.0, 0.35, 2.5, gold)
+      for (let p = -6; p <= 6; p++) {
+        const ph = 9.4 - Math.abs(p) * 0.58 + (p % 2 === 0 ? 0.8 : 0)
+        hallBox(ox + p * 1.05, 4.9 + ph / 2, 1049.8, 0.56, ph, 0.56, gold)
+      }
+    }
+    // Stage props: Sculpted Concert Steinway Grand Piano (stage-left), Chamber Music Stands & Floral Urns!
+    for (const [lx, lz] of [
+      [1020.2, 1042.3],
+      [1024.8, 1042.3],
+      [1021.4, 1045.5],
+    ]) {
+      hallBox(lx, 1.0, lz, 0.28, 1.08, 0.28, 0x1b1724)
+      hallBox(lx, 0.5, lz, 0.34, 0.14, 0.34, gold)
+    }
+    hallBox(1022.5, 1.15, 1042.2, 0.58, 0.95, 0.16, 0x1b1724) // pedal lyre
+    for (const px of [-0.16, 0, 0.16]) hallBox(1022.5 + px, 0.62, 1041.95, 0.09, 0.07, 0.32, gold)
+    hallBox(1022.5, 1.82, 1043.1, 5.2, 0.68, 2.1, 0x1b1724)
+    hallBox(1021.9, 1.82, 1044.6, 3.8, 0.68, 2.0, 0x1b1724)
+    hallBox(1022.3, 2.18, 1043.7, 4.4, 0.07, 2.7, gold) // gilded soundboard harp!
+    hallBox(1022.5, 1.88, 1041.95, 4.7, 0.12, 0.58, ivory) // 88 ivory keys
+    for (let k = -9; k <= 9; k += 2)
+      hallBox(1022.5 + k * 0.22, 1.96, 1042.05, 0.1, 0.09, 0.34, 0x15121d)
+    hallBox(1022.5, 2.34, 1042.3, 1.6, 0.48, 0.1, ivory) // sheet music score
+    hallBox(1022.3, 3.12, 1043.8, 5.1, 0.14, 3.2, 0x231d30, 0, -0.44) // propped lid
+    hallBox(1024.5, 2.65, 1042.6, 0.09, 1.15, 0.09, gold, 0, 0.22) // brass prop stick
+    hallBox(1022.5, 0.92, 1040.95, 2.2, 0.68, 0.85, claret) // concert bench
+    for (let ms = 0; ms < 3; ms++) {
+      const mx = 1045.5 + ms * 2.8
+      const mz = 1043.4 + (ms % 2) * 1.1
+      hallBox(mx, 0.96, mz, 1.05, 0.92, 0.85, claret)
+      hallBox(mx, 1.25, mz - 0.85, 0.12, 1.4, 0.12, gold)
+      hallBox(mx, 1.95, mz - 0.85, 0.95, 0.58, 0.1, ivory)
+    }
+    for (const ux of [1017.5, 1027.5, 1042.5, 1052.5]) {
+      hallBox(ux, 0.98, 1040.1, 1.25, 1.0, 1.25, ivory)
+      hallBox(ux, 1.52, 1040.1, 1.38, 0.14, 1.38, gold)
+      hallBox(ux, 1.95, 1040.1, 1.55, 0.95, 1.55, ux > 1035 ? red : 0xff8ea2, 1)
+      hallBox(ux, 2.45, 1040.1, 0.95, 0.55, 0.95, warmGlow, 1)
+    }
+
+    // 4. Classical Side Colonnades, Two-Tier Opera Balconies & Crystal Chandeliers (x = 1004.5 & 1065.5, z = 996..1050)
+    for (const side of [-1, 1]) {
+      const wx = 1035 + side * 30.5
+      hallBox(wx, 8.2, 1023, 1.4, 16.8, 56, 0x4b192f)
+      hallBox(wx - side * 0.85, 16.4, 1023, 1.2, 0.55, 56, gold)
+      // Classical square fluted ivory marble pilasters & warm crystal sconces every 6 units
+      for (let gz = 996; gz <= 1044; gz += 6) {
+        hallBox(wx - side * 1.05, 8.0, gz, 1.25, 16.0, 1.25, ivory)
+        hallBox(wx - side * 1.05, 15.8, gz, 1.65, 0.55, 1.65, gold)
+        hallBox(wx - side * 1.85, 6.8, gz, 0.42, 0.65, 0.42, warmGlow, 4)
+      }
+      // Two tiers of gilded opera balconies overlooking the central aisle & stage!
+      for (const by of [5.0, 9.8]) {
+        const bx = wx - side * 3.1
+        hallBox(bx, by, 1019, 4.8, 0.48, 44, wood)
+        hallBox(bx - side * 2.25, by + 0.68, 1019, 0.3, 1.1, 44, claret)
+        hallBox(bx - side * 2.25, by + 1.3, 1019, 0.4, 0.16, 44, gold)
+        // Seated opera-box audience cheering from the balconies!
+        for (let gz = 999; gz <= 1037; gz += 3.5) {
+          hallBox(bx - side * 0.9, by + 0.98, gz, 0.68, 0.82, 0.58, (gz + by) % 2 ? slate : 0x6b2840)
+          hallBox(bx - side * 0.9, by + 1.66, gz, 0.52, 0.52, 0.52, 0xffc69e, 1)
+        }
+      }
+    }
+    // Overhead Crystal Chandeliers & Floating Golden Celebration Petals!
+    for (const gz of [1000, 1016, 1032]) {
+      for (const side of [-1, 1]) {
+        const cx = 1035 + side * 11.5
+        hallBox(cx, 15.6, gz, 0.16, 2.4, 0.16, gold)
+        hallBox(cx, 14.2, gz, 2.6, 0.85, 2.6, warmGlow, 4)
+        hallBox(cx, 13.5, gz, 1.5, 0.65, 1.5, 0xffffff, 4)
+      }
+    }
+    if (t > 199.5) {
+      for (let k = 0; k < 28; k++) {
+        const fall = ((t * 0.38 + k * 0.17) % 1)
+        const px = 1035 + sin(k * 4.1 + t * 0.9) * 16
+        const pz = 988 + ((k * 19.7) % 52)
+        hallBox(px, 13.5 - fall * 11.2, pz, 0.36, 0.12, 0.28, k % 2 ? 0xff6b84 : gold, 4, t * 2.4 + k)
+      }
+    }
   }
 }

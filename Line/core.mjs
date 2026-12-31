@@ -94,7 +94,11 @@ export function chart(text) {
       p = main.at(a),
       q = main.at(b)
     const mid = a + (i % 2 ? q.z - p.z : q.x - p.x) / speed
-    easy.splice(i, count, mid)
+    if(count===7){
+      // Two separate sixteenth-note triples. Keep the preceding eighth
+      // and the connecting eighth intact instead of cutting across both.
+      easy.splice(i+1,6,times[i+2],times[i+5])
+    } else easy.splice(i, count, mid)
     forks.unshift([a, b])
   }
   const alt = route(easy)

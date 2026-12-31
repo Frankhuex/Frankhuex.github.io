@@ -1,4 +1,4 @@
-import { flat, river, stars, plan, seating } from './furnishing.mjs'
+import { diningWalls, flat, river, stars, plan, seating, triplets } from './furnishing.mjs'
 // Cross sections perpendicular to the diagonal of equal travel time.
 // End caps use the actual axis of movement to retain precise flight timing.
 function clip(poly, axis, limit, sign) {
@@ -57,7 +57,7 @@ export function terrain(roads, at, flights, speed, half, alternate) {
       7.18,
       8.18,
       26.48,
-      29,
+      28.44,
       ...stars,
       107.6,
       122,
@@ -69,6 +69,7 @@ export function terrain(roads, at, flights, speed, half, alternate) {
     ]),
   ).sort((a, b) => a - b)
 
+  const bursts = triplets(roads.filter(e=>!e.alt))
   const furniture = plan(roads, at)
   function register(prop) {
     for (
@@ -78,6 +79,8 @@ export function terrain(roads, at, flights, speed, half, alternate) {
     )
       bins[n + 1]?.walls.push(prop)
   }
+  for (const [x,z,w,d] of diningWalls)
+    register({x,z,w,d,y:0,t:(x+z)/speed})
   for (const o of furniture) {
     if (o.type !== 'dining' && o.type !== 'booth') {
       register(o)
@@ -100,6 +103,12 @@ export function terrain(roads, at, flights, speed, half, alternate) {
     const y = previous ? at(previous[1]).y : 0
     const knots = [start, ...cuts.filter((v) => v > start && v < end), end]
     function sample(t) {
+      // Duplicate the chart on both sides at exactly the same timestamp.
+      // The entire cube must leave a raised road, so .84 is sufficient here.
+      if (!flat(t) && bursts.some(r=>t>=r.start-1e-8 && t<=r.end+1e-8)) {
+        const d=delta(at(t)), lo=d-1.68, hi=d+1.68
+        return {t,lo,hi,innerLo:hi,innerHi:lo}
+      }
       const a = delta(at(t)),
         b = delta(alternate(t)),
         branch = Math.abs(a - b) > 1e-5
@@ -113,14 +122,9 @@ export function terrain(roads, at, flights, speed, half, alternate) {
       const width =
         t >= 7.18 && t <= 8.18
           ? 1.56
-          : Math.abs(t - 31.88) < 0.29 ||
-              Math.abs(t - 112.77) < 0.22 ||
-              Math.abs(t - 114.73) < 0.22 ||
-              Math.abs(t - 121.16) < 0.22
-            ? 1.04
-            : concave
-              ? margin + room
-              : Math.max(0.98, room - 0.12)
+          : concave
+            ? margin + room
+            : Math.max(0.98, room - 0.12)
       const lo = Math.min(a, b),
         hi = Math.max(a, b)
       return {
@@ -148,7 +152,9 @@ export function terrain(roads, at, flights, speed, half, alternate) {
       const q = shape(poly, y, t, next?.[2] > 0 && t > next[0] - 0.35)
       if (floor) banks.push(q)
       else slabs.push(q)
-      for (let n = Math.floor(t - 0.51); n <= Math.floor(t + 0.51); n++)
+      const times = poly.map(([x,z]) => (x+z)/speed)
+      const padding = 2*half/speed
+      for (let n = Math.floor(Math.min(...times)-padding); n <= Math.floor(Math.max(...times)+padding); n++)
         bins[n + 1]?.['ground'].push(q)
     }
     function band(a, b) {
@@ -180,10 +186,16 @@ export function terrain(roads, at, flights, speed, half, alternate) {
         add(strip(a.innerHi, a.hi, b.innerHi, b.hi), t, false)
       } else add(strip(a.lo, a.hi, b.lo, b.hi), t, false)
     }
-    for (let i = 1; i < knots.length; i++) {
-      const a = knots[i - 1],
-        b = knots[i],
-        n = Math.ceil((b - a) / 0.55)
+    const allKnots = Array.from(
+      new Set([...knots, ...bursts.flatMap(r=>[r.start,r.end])]),
+    )
+      .filter((v) => v >= start && v <= end)
+      .sort((a, b) => a - b)
+
+    for (let i = 1; i < allKnots.length; i++) {
+      const a = allKnots[i - 1],
+        b = allKnots[i]
+      const n = Math.ceil((b - a) / 0.55)
       let v = sample(a)
       for (let j = 1; j <= n; j++) {
         const w = sample(a + ((b - a) * j) / n)
@@ -209,31 +221,7 @@ export function terrain(roads, at, flights, speed, half, alternate) {
         (!o.clipped || dx + dz <= 0.74)
       )
     })
-    if (hitWall) return true
-    // Continuous outer perimeter seal in concave sections so players can never
-    // slip through any gap between scenic obstacles into the outer void.
-    const t = (x + z) / speed
-    if (t > 0.2 && t < 207 && flat(t)) {
-      const p = at(t)
-      if (Math.abs(y - p.y) < 0.5) {
-        if (t >= 16.8 && t <= 26.2) {
-          const inEntrance = x > 122.7 && x < 127.3 && z <= 42
-          const inExit = z > 88.5 && z < 93.8 && x >= 170.5
-          if (
-            !inEntrance &&
-            !inExit &&
-            (x <= 112.4 || x >= 171.6 || z <= 41.4 || z >= 93.6)
-          )
-            return true
-        } else {
-          const a = delta(p),
-            b = delta(alternate(t))
-          const d = x - z
-          if (d < Math.min(a, b) - 5.2 || d > Math.max(a, b) + 5.2) return true
-        }
-      }
-    }
-    return false
+    return !!hitWall
   }
   return { banks, slabs, support, touches, furniture }
 }

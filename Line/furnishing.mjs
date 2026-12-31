@@ -1,3 +1,8 @@
+export const diningWalls = [
+  [117.4,41,10.8,.6,1.32], [149.7,41,44.6,.6,1.32],
+  [112,67,.6,52,1.32], [172,64.75,.6,47.5,1.32],
+  [142,94,60,.6,5.8], [122.7,41,.78,.9,1.65], [127.3,41,.78,.9,1.65],
+]
 // Shared table and chair dimensions, in floor coordinates. The thin rug
 // under each group is walkable all the way to the furniture.
 export function seating(big) {
@@ -17,16 +22,58 @@ export const river = [7.18, 8.18],
 export const flat = (t) =>
   t < river[0] ||
   (t > river[1] && t < 26.48) ||
-  (t > 29 && t < stars[0]) ||
+  (t > 28.44 && t < stars[0]) ||
   (t > stars[1] && t < 107.6) ||
   (t > 122 && t < 141.6) ||
   (t > 149 && t < 162) ||
   t > 165
+// Two consecutive sixteenths at 168 BPM. Never infer a bend from a shortcut.
+export function triplets(edges) {
+  const dt = 60 / (168 * 4)
+  const fast = e => Math.abs(e.b-e.a-dt)<.00001
+  const runs=[]
+  for(let i=1;i<edges.length-2;i++){
+    if(!fast(edges[i]) || !fast(edges[i+1]))continue
+    const a=edges[i].a, b=edges[i+1].b
+    const start=a-Math.min(.11,(a-edges[i-1].a)/2)
+    const end=b+Math.min(.11,(edges[i+2].b-b)/2)
+    const prev=runs.at(-1)
+    if(prev && start<=prev.end+1e-7)prev.end=end
+    else runs.push({start,end})
+  }
+  return runs
+}
 export function plan(roads, at) {
   const bay = 25 / 14,
     objects = []
   const key = (x, z) => x * 4096 + z
   const mainEdges = roads.filter((e) => !e.alt)
+  const preBlockedBoxes=[]
+  // Translation by (+h,-h) preserves x+z, hence the exact time of
+  // every turn. Both rails are constructed solely from the main chart.
+  for(const {start,end} of triplets(mainEdges)){
+    if(!flat((start+end)/2))continue
+    const type=start<38?'piano':start<150?'ice':'lab'
+    const knots=[start,...mainEdges.map(e=>e.a).filter(t=>t>start&&t<end),end]
+    const h=1.25, thickness=.32
+    for(const sign of [-1,1]){
+      let last
+      const rail=(x,z,w,d)=>objects.push({x,z,w,d,t:(x+z)/10,y:at((x+z)/10).y,
+        type,rhythm:true,id:objects.length})
+      for(const t of knots){
+        const p=at(t), x=p.x+sign*h, z=p.z-sign*h
+        rail(x,z,thickness,thickness)
+        if(last){
+          const dx=x-last.x,dz=z-last.z
+          rail((x+last.x)/2,(z+last.z)/2,dx>.001?dx-thickness:thickness,
+            dz>.001?dz-thickness:thickness)
+        }
+        // Adjacent chart points are at most 1.1 units apart here.
+        preBlockedBoxes.push({x:p.x,z:p.z,r:h+thickness/2,type})
+        last={x,z}
+      }
+    }
+  }
 
   function room(a, b, pitch, type) {
     const occupied = new Set(),
@@ -69,10 +116,6 @@ export function plan(roads, at) {
     // Only release specific inside-elbow cells needed to block illegal bypasses.
     const elbowCells = new Set()
     if (small) {
-      // Find exact 3-to-1 bypass corner cells of consecutive turns within [a, b].
-      // Bypassing e0->e1->e2->e3 cuts through (e2.X, e0.Z) when e0 is horizontal,
-      // or (e0.X, e2.Z) when e0 is vertical. Releasing only those cells keeps
-      // all straightaways and outer walls wide (~1.3-1.6u) while blocking shortcuts.
       for (let k = 0; k < mainEdges.length - 2; k++) {
         const e0 = mainEdges[k],
           e1 = mainEdges[k + 1],
@@ -131,6 +174,23 @@ export function plan(roads, at) {
           if (!occupied.has(ck)) candidates.set(ck, [u, v])
         }
       }
+    }
+
+    // Mark only room() cells that physically overlap pre-built precision rhythm blocks or road lanes!
+    for (const pb of preBlockedBoxes) {
+      if (pb.type !== type) continue
+      const reach = pitch * 0.5 + pb.r - 0.14
+      for (
+        let i = Math.ceil((pb.x - reach) / pitch);
+        i <= Math.floor((pb.x + reach) / pitch);
+        i++
+      )
+        for (
+          let j = Math.ceil((pb.z - reach) / pitch);
+          j <= Math.floor((pb.z + reach) / pitch);
+          j++
+        )
+          occupied.add(cell(i, j))
     }
 
     function put(i, j, w, d, name) {
@@ -213,7 +273,6 @@ export function plan(roads, at) {
       if (s < a - 0.04 || s > b + 0.04) continue
       let style = type
       if (kind) style = 'seat'
-      if (type === 'park' && s < 5.5 && i % 6 >= 3) continue
       let fits = false
       const sizes = kind
         ? [
@@ -223,15 +282,9 @@ export function plan(roads, at) {
           ]
         : small
           ? [
-              [4, 4],
-              [4, 3],
-              [3, 4],
-              [3, 3],
-              [2, 3],
-              [3, 2],
               [2, 2],
-              [1, 2],
               [2, 1],
+              [1, 2],
             ]
           : [
               [3, 2],
@@ -272,7 +325,6 @@ export function plan(roads, at) {
         if (occupied.has(cell(i, j))) continue
         const s = ((i + j) * pitch) / 10
         if (s < a - 0.04 || s > b + 0.04) continue
-        if (type === 'park' && s < 4.5 && (i + j) % 3 === 0) continue
         let fits = false
         for (const [w, d] of small
           ? [
@@ -315,10 +367,10 @@ export function plan(roads, at) {
     }
   }
 
-  room(0, 7.06, bay, 'park')
+  room(-0.45, 7.06, bay, 'park')
   room(8.3, 16.25, bay, 'orchard')
   room(16.25, 26.48, bay, 'dining')
-  room(29.13, 38.4, bay / 2, 'piano')
+  room(28.52, 38.4, bay / 2, 'piano')
   room(51.24, 60.9, bay, 'files')
   room(61, 85.45, bay, 'audience')
   room(85.7, 99.4, bay, 'home')
@@ -328,15 +380,68 @@ export function plan(roads, at) {
   room(165.6, 188.4, bay / 2, 'lab')
   room(188.6, 200.88, bay / 2, 'final')
 
-  // Three ornate floral pedestals between the balcony and final stage
-  // (visual base matches the 0.86 x 0.86 collision footprint 1:1).
-  for (const i of [590, 591, 618]) {
-    const a = roads[i],
-      b = roads[i + 2]
-    const x = a.vertical ? a.X : b.X,
-      z = a.vertical ? b.Z : a.Z
-    const t = (x + z) / 10
-    objects.push({ x, z, t, y: at(t).y, w: 0.86, d: 0.86, type: 'post', id: i })
+  // Symmetrical Grand Concert Hall seating banks flanking the final 60-unit
+  // central red-carpet aisle (x = 1035, z = 983..1031) leading to the perpendicular stage!
+  const hallY = at(204).y
+  for (let row = 0; row < 12; row++) {
+    const rz = 984.2 + row * 4.0
+    for (const side of [-1, 1]) {
+      // Inner aisle seating block + outer grand seating tier
+      for (const [offX, bw] of [
+        [4.1, 4.4],
+        [9.6, 5.4],
+        [15.8, 5.6],
+      ]) {
+        const bx = 1035.0 + side * offX
+        objects.push({
+          x: bx,
+          z: rz,
+          t: (bx + rz) / 10,
+          y: hallY,
+          w: bw,
+          d: 2.8,
+          type: 'concertRow',
+          id: row * 7 + (side > 0 ? 3 : 1) + Math.round(offX),
+        })
+      }
+    }
+  }
+  // Close walkable-looking gaps along each flank with visible fixtures.
+  const occupied=objects.concat(diningWalls.map(([x,z,w,d])=>({x,z,w,d})))
+  const bursts=triplets(mainEdges)
+  for(const e of mainEdges){
+    if(e.b>201 || e.b-e.a<.16)continue
+    const n=Math.ceil((e.b-e.a)*10/.72)
+    for(const side of [-1,1]){
+      let last
+      for(let i=0;i<n;i++){
+        const t=e.a+(e.b-e.a)*(i+.5)/n
+        if(!flat(t)||bursts.some(b=>t>b.start-.15&&t<b.end+.15))continue
+        const p=at(t), entrance=t>15.35&&t<16.6
+        const dist=entrance?1.82:1.68
+        const x=p.x+(e.vertical?side*dist:0),z=p.z+(e.vertical?0:side*dist)
+        const len=(e.b-e.a)*10/n,w=e.vertical?.64:len,d=e.vertical?len:.64
+        if(roads.some(r=>x+w/2>r.x-1.04&&x-w/2<r.X+1.04&&z+d/2>r.z-1.04&&z-d/2<r.Z+1.04)
+          || occupied.some(o=>Math.abs(x-o.x)<(w+o.w)/2-.001&&Math.abs(z-o.z)<(d+o.d)/2-.001)){
+          last=null
+          continue
+        }
+        if(last&&Math.abs(t-last.end-len/10)<.00001){
+          last.x=(last.x*last.n+x)/(last.n+1)
+          last.z=(last.z*last.n+z)/(last.n+1)
+          last.n++
+          if(e.vertical)last.d+=len
+          else last.w+=len
+          last.end=t
+          last.t=(last.x+last.z)/10
+          continue
+        }
+        last={x,z,w,d,t:(x+z)/10,end:t,n:1,y:p.y,id:objects.length,rhythm:true,
+          type:t<16.6?'planter':t<26.48?'seat':t<38?'piano':t>122&&t<162?'ice':t>165&&t<189?'lab':'audience'}
+        occupied.push(last)
+        objects.push(last)
+      }
+    }
   }
   return objects
 }
