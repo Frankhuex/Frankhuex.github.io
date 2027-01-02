@@ -1,8 +1,8 @@
-import {findBook, progressKey, escapeHtml, loadBook, searchLibrary} from './library.js?v=20261223-daofu3';
-import {books} from './books.js?v=20261223-daofu3';
+import {findBook, progressKey, escapeHtml, loadBook, searchLibrary} from './library.js?v=20270102-separators';
+import {books} from './books.js?v=20270102-separators';
 import {read,save,setupSettings} from './settings.js?v=20261115-tone-paper';
-import {search,highlight} from './search.js?v=20261115-codeblock-restored';
-import {renderReader,route} from './reader.js?v=20261223-daofu3';
+import {search,highlight} from './search.js?v=20270102-separators';
+import {renderReader,route} from './reader.js?v=20270102-separators';
 import {mountComments} from './comments.js?v=20261116-comments';
 history.scrollRestoration = 'manual';
 setupSettings();
@@ -106,7 +106,7 @@ async function renderContent() {
   brand.textContent = view === 'search' ? '搜索' : inBook ? book.title : 'BambooPress';
   document.querySelector('#footer-brand').textContent = inBook ? `${book.title} @BambooPress` : 'BambooPress';
   document.querySelector('#query').value=params.get('q')||'';
-  document.title = inBook ? `${book.title} @BambooPress` : view === 'search' ? '搜索 · BambooPress' : 'BambooPress';
+  document.title = inBook ? `${book.title} @BambooPress` : view === 'search' ? '搜索 @BambooPress' : 'BambooPress';
   if (missingBook) {
     back.textContent = '返回书架';
     back.href = '#';
@@ -124,11 +124,11 @@ async function renderContent() {
       if(currentRevision!==revision)return;
       if(view==='read') {
         const chapter=novel.chapters.find(c=>c.id===params.get('chapter'))||novel.chapters[0];
-        document.title=`${chapter.title} · ${novel.title} @BambooPress`;
+        document.title=`${novel.title}-${chapter.title} @BambooPress`;
         cleanup=renderReader(app,novel,chapter,params);return;
       }
       if(view==='book') {
-        app.innerHTML=`<section class="detail book-enter book-pending"><div class="detail-top">${cover(book)}<div><h1>${escapeHtml(book.title)}</h1><p>${escapeHtml(book.description)}</p><p class="authors">${escapeHtml(book.authorCredit || book.authors.join(' / '))}</p>${novel.date ? `<p class="authors book-date">${escapeHtml(novel.date)}</p>` : ''}<a class="primary" href="${resume(book, novel)}">阅读 →</a><a class="secondary book-download" href="./books/${encodeURIComponent(book.id)}.json" download>下载</a></div></div><h2>目录</h2><div class="chapter-list"></div></section>`;
+        app.innerHTML=`<section class="detail book-enter book-pending"><div class="detail-top">${cover(book)}<div><h1>${escapeHtml(book.title)}</h1><p>${escapeHtml(book.description)}</p><p class="authors">${escapeHtml(book.authorCredit || book.authors.join(' '))}</p>${novel.date ? `<p class="authors book-date">${escapeHtml(novel.date)}</p>` : ''}<a class="primary" href="${resume(book, novel)}">阅读 →</a><a class="secondary book-download" href="./books/${encodeURIComponent(book.id)}.json" download>下载</a></div></div><h2>目录</h2><div class="chapter-list"></div></section>`;
         novel.chapters.forEach(c=>{const a=document.createElement('a');a.href=route({view:'read',book:book.id,chapter:c.id});a.textContent=c.excerpt ? `${c.title}　${c.excerpt}` : c.title;app.querySelector('.chapter-list').append(a);});
         cleanup = mountComments(app.querySelector('.detail'), {kind:'book', term:`bamboopress:book:${book.id}`, label:'书评'});
       } else if(view==='search') {
@@ -142,7 +142,7 @@ async function renderContent() {
         if (failed.length) app.querySelector('.result-count').append(document.createTextNode(`（${failed.length} 本作品暂未加载成功）`));
         for(const result of results) {
           const a=document.createElement('a');a.className='result';a.href=new URL('./', location.href).href+route({view:'read',book:result.book.id,chapter:result.chapter.id,paragraph:`p${result.index}`,q:query});
-          const label=document.createElement('small');label.textContent=`${result.book.title} - ${result.chapter.title} - ${result.authors}`;a.append(label);
+          const label=document.createElement('small');label.textContent=`${result.book.title}-${result.chapter.title}-${result.authors}`;a.append(label);
           const p=document.createElement('p');const start=Math.max(0,result.offset-35);highlight(p,(start?'…':'')+result.text.slice(start,start+150)+(result.text.length>start+150?'…':''),query);a.append(p);app.querySelector('.result-list').append(a);
         }
       } else {app.innerHTML='<section class="detail"><h1>请从书架选择作品</h1><a href="#">返回书架</a></section>';}

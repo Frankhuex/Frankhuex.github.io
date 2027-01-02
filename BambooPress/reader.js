@@ -1,6 +1,6 @@
 import {partAtReadingLine} from './reader-position.js?v=20261115-toc-same-line';
-import {progressKey, escapeHtml} from './library.js?v=20261223-daofu3';
-import {highlight} from './search.js?v=20261115-codeblock-restored';
+import {progressKey, escapeHtml} from './library.js?v=20270102-separators';
+import {highlight} from './search.js?v=20270102-separators';
 import {read, save} from './settings.js?v=20261105-settings2';
 import {mountComments} from './comments.js?v=20261116-comments';
 export function route(values={}) { return '#'+new URLSearchParams(values).toString(); }
@@ -99,7 +99,7 @@ export function renderReader(app, novel, chapter, params) {
       const link = document.createElement('a');
       link.href = bookRoute({view:'read', chapter:item.id, part:part.id});
       link.dataset.part = part.id;
-      link.textContent = `${index + 1} · ${part.author}`;
+      link.textContent = `${index + 1} ${part.author}`;
       list.append(link);
     });
     section.append(heading, list);

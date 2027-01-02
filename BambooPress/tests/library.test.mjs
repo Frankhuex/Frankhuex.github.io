@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {books} from '../books.js?v=20261223-daofu3';
-import {findBook, loadBook, searchLibrary, progressKey, escapeHtml} from '../library.js?v=20261223-daofu3';
-import {search} from '../search.js?v=20261115-codeblock-restored';
+import {books} from '../books.js?v=20270102-separators';
+import {findBook, loadBook, searchLibrary, progressKey, escapeHtml} from '../library.js?v=20270102-separators';
+import {search} from '../search.js?v=20270102-separators';
 
 const original = await loadBook(findBook());
 const second = {
